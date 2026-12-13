@@ -1,0 +1,486 @@
+import { GoogleGenAI, Type, type Schema } from "@google/genai";
+import { ApiError, withRetry } from "./retry";
+import {
+  DEFAULT_GEMINI_MODEL,
+  getCefrLevelsAtOrAbove,
+  isAtOrAboveCefr,
+  type CefrLevel,
+  type ChunkAnalysisResult,
+  type SourceLanguage,
+  type SubtitleCue,
+  type VocabEntry,
+} from "./types";
+
+const LANG_NAME: Record<SourceLanguage, string> = {
+  en: "English",
+  zh: "Chinese (Mandarin)",
+  ja: "Japanese",
+};
+
+const READING_INSTRUCTION: Record<SourceLanguage, string> = {
+  en: "IPA pronunciation (e.g. /æmˈbɪʃəs/)",
+  zh: "Pinyin with tone marks (e.g. rěn bù zhù)",
+  ja: "Hiragana reading followed by middle dot and Romaji (e.g. きにする · ki ni suru)",
+};
+
+const CEFR_GUIDE: Record<CefrLevel, string> = {
+  A1: "A1 Beginner (core everyday vocabulary, basic verbs/nouns, essential phrases; HSK 1 / JLPT N5 equivalent)",
+  A2: "A2 Elementary (daily conversation words, common expressions; skip absolute basics like 'the', 'yes', '的', 'は'; HSK 2 / JLPT N4 equivalent)",
+  B1: "B1 Intermediate (useful intermediate words, phrasal verbs, common idioms, collocations; skip basic A1/A2 words; HSK 3-4 / JLPT N3 equivalent)",
+  B2: "B2 Upper-Intermediate (expressive vocabulary, idioms, phrasal verbs, nuanced phrasing, chengyu/set phrases; skip A1-B1 everyday words; HSK 4-5 / JLPT N2 equivalent)",
+  C1: "C1 Advanced (advanced vocabulary, subtle idioms, slang, formal/literary terms, cultural nuances; skip A1-B2 common words; HSK 5-6 / JLPT N1 equivalent)",
+  C2: "C2 Mastery (rare or idiomatic expressions, sophisticated phrasing, nuanced register/cultural subtext; HSK 6+ / JLPT N1+ equivalent)",
+};
+
+function buildVocabItemSchema(sourceLang: SourceLanguage): Schema {
+  const exampleProps: Record<string, Schema> = {
+    target: {
+      type: Type.STRING,
+      description: `A natural, concise example sentence in ${LANG_NAME[sourceLang]} using the word/phrase.`,
+    },
+  };
+  const exampleRequired = ["target"];
+
+  if (sourceLang !== "en") {
+    exampleProps.reading = {
+      type: Type.STRING,
+      description:
+        sourceLang === "zh"
+          ? "Pinyin with tone marks for the example sentence."
+          : "Romaji or kana reading for the example sentence.",
+    };
+    exampleProps.english = {
+      type: Type.STRING,
+      description: "Natural English translation of the example sentence.",
+    };
+    exampleRequired.push("english");
+  }
+
+  return {
+    type: Type.OBJECT,
+    properties: {
+      cueIds: {
+        type: Type.ARRAY,
+        items: { type: Type.INTEGER },
+        description: "One or more cue IDs from the input where surfaceForm appears verbatim.",
+      },
+      surfaceForm: {
+        type: Type.STRING,
+        description:
+          "Exact verbatim substring as it appears in the subtitle text (preserving exact casing/characters/inflection).",
+      },
+      lemma: {
+        type: Type.STRING,
+        description: "Base dictionary form of the word, idiom, or phrasal verb.",
+      },
+      reading: {
+        type: Type.STRING,
+        description: READING_INSTRUCTION[sourceLang],
+      },
+      partOfSpeech: {
+        type: Type.STRING,
+        description: "Part of speech or phrase type (e.g. noun, verb, adjective, phrasal verb, idiom, expression).",
+      },
+      category: {
+        type: Type.STRING,
+        enum: ["word", "idiom"],
+        description: "Use 'idiom' for idioms, phrasal verbs, chengyu, slang phrases, or multi-word expressions; use 'word' for single vocabulary words.",
+      },
+      cefrLevel: {
+        type: Type.STRING,
+        enum: ["A1", "A2", "B1", "B2", "C1", "C2"],
+        description: "Estimated CEFR difficulty level of this term.",
+      },
+      contextualMeaning: {
+        type: Type.STRING,
+        description: "Clear, concise English meaning tailored specifically to how it is used in this scene.",
+      },
+      literalMeaning: {
+        type: Type.STRING,
+        description: "Optional literal translation in English when helpful (especially for idioms, chengyu, or figurative expressions).",
+      },
+      usageNote: {
+        type: Type.STRING,
+        description: "Optional short English tip on tone, register (casual/formal/slang), or grammar pattern.",
+      },
+      exampleSentence: {
+        type: Type.OBJECT,
+        properties: exampleProps,
+        required: exampleRequired,
+      },
+    },
+    required: [
+      "cueIds",
+      "surfaceForm",
+      "lemma",
+      "reading",
+      "partOfSpeech",
+      "category",
+      "cefrLevel",
+      "contextualMeaning",
+      "exampleSentence",
+    ],
+  };
+}
+
+function buildChunkSchema(sourceLang: SourceLanguage): Schema {
+  const vocabSchema = buildVocabItemSchema(sourceLang);
+  if (sourceLang === "en") {
+    return {
+      type: Type.OBJECT,
+      properties: {
+        vocabulary: {
+          type: Type.ARRAY,
+          items: vocabSchema,
+          description: "Difficulty-appropriate words, idioms, and phrasal verbs found in these cues.",
+        },
+      },
+      required: ["vocabulary"],
+    };
+  }
+
+  return {
+    type: Type.OBJECT,
+    properties: {
+      translations: {
+        type: Type.ARRAY,
+        items: {
+          type: Type.OBJECT,
+          properties: {
+            cueId: { type: Type.INTEGER },
+            englishTranslation: {
+              type: Type.STRING,
+              description: "Natural, idiomatic English translation of this subtitle line.",
+            },
+          },
+          required: ["cueId", "englishTranslation"],
+        },
+        description: "One English translation entry for every cue ID provided in the input.",
+      },
+      vocabulary: {
+        type: Type.ARRAY,
+        items: vocabSchema,
+        description: "Difficulty-appropriate words, idioms, and expressions found in these cues.",
+      },
+    },
+    required: ["translations", "vocabulary"],
+  };
+}
+
+export function normalizeVocabList(
+  rawList: unknown,
+  validCueIds: Set<number>,
+  fallbackCefr: CefrLevel,
+  minCefr?: CefrLevel
+): VocabEntry[] {
+  if (!Array.isArray(rawList)) return [];
+
+  const seen = new Set<string>();
+  const validLevels = new Set<CefrLevel>(["A1", "A2", "B1", "B2", "C1", "C2"]);
+  const result: VocabEntry[] = [];
+
+  for (const item of rawList) {
+    if (!item || typeof item !== "object") continue;
+    const obj = item as Record<string, unknown>;
+    const surfaceForm = String(obj.surfaceForm ?? "").trim();
+    const lemma = String(obj.lemma ?? surfaceForm).trim();
+    const contextualMeaning = String(obj.contextualMeaning ?? "").trim();
+    if (!surfaceForm || !lemma || !contextualMeaning) continue;
+
+    const rawCueIds = Array.isArray(obj.cueIds) ? obj.cueIds : [];
+    const cueIds = rawCueIds
+      .map((n) => Number(n))
+      .filter((n) => Number.isInteger(n) && (validCueIds.size === 0 || validCueIds.has(n)));
+    if (cueIds.length === 0) continue;
+
+    const rawLevel = String(obj.cefrLevel ?? fallbackCefr).toUpperCase() as CefrLevel;
+    const cefrLevel: CefrLevel = validLevels.has(rawLevel) ? rawLevel : fallbackCefr;
+
+    // Strict inclusive-and-above filter (>= minCefr) when analyzing subtitles
+    if (minCefr && !isAtOrAboveCefr(cefrLevel, minCefr)) {
+      continue;
+    }
+
+    const dedupeKey = `${lemma.toLowerCase()}::${surfaceForm.toLowerCase()}::${cueIds[0]}`;
+    if (seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+
+    const rawCategory = String(obj.category ?? "word").toLowerCase();
+    const category: "word" | "idiom" = rawCategory === "idiom" ? "idiom" : "word";
+
+    const ex = (obj.exampleSentence ?? {}) as Record<string, unknown>;
+    const exTarget = String(ex.target ?? "").trim();
+
+    result.push({
+      id: `${lemma.toLowerCase().replace(/\s+/g, "_")}::${cueIds[0]}`,
+      cueIds,
+      surfaceForm,
+      lemma,
+      reading: String(obj.reading ?? "").trim(),
+      partOfSpeech: String(obj.partOfSpeech ?? (category === "idiom" ? "expression" : "word")).trim(),
+      category,
+      cefrLevel,
+      contextualMeaning,
+      literalMeaning: obj.literalMeaning ? String(obj.literalMeaning).trim() : undefined,
+      usageNote: obj.usageNote ? String(obj.usageNote).trim() : undefined,
+      exampleSentence: {
+        target: exTarget || surfaceForm,
+        reading: ex.reading ? String(ex.reading).trim() : undefined,
+        english: ex.english ? String(ex.english).trim() : undefined,
+      },
+    });
+  }
+
+  return result;
+}
+
+export function resolveModelName(modelName?: string): string {
+  const cleaned = modelName?.trim();
+  return cleaned && cleaned.length > 0 ? cleaned : DEFAULT_GEMINI_MODEL;
+}
+
+/**
+ * Validate the user's BYOK Gemini API key and chosen model with a tiny generation call.
+ */
+export async function validateGeminiKeyAndModel(
+  apiKey: string,
+  modelName?: string
+): Promise<{ ok: true; model: string }> {
+  const model = resolveModelName(modelName);
+  const ai = new GoogleGenAI({ apiKey });
+
+  await withRetry(
+    async () => {
+      const response = await ai.models.generateContent({
+        model,
+        contents: 'Reply with OK.',
+        config: {
+          maxOutputTokens: 8,
+          temperature: 0,
+        },
+      });
+      if (!response.text) {
+        throw new ApiError("Empty response from Gemini model.", {
+          status: 502,
+          retryable: true,
+          code: "EMPTY_RESPONSE",
+        });
+      }
+      return response.text;
+    },
+    { maxAttempts: 2, timeoutMs: 12_000, baseDelayMs: 800 }
+  );
+
+  return { ok: true, model };
+}
+
+/**
+ * Analyze a chunk of SRT subtitle cues via Gemini with structured JSON output and retry rules.
+ */
+export async function analyzeSubtitleChunk(params: {
+  apiKey: string;
+  modelName?: string;
+  cues: SubtitleCue[];
+  sourceLang: SourceLanguage;
+  cefrLevel: CefrLevel;
+}): Promise<ChunkAnalysisResult> {
+  const { apiKey, cues, sourceLang, cefrLevel } = params;
+  const model = resolveModelName(params.modelName);
+  const ai = new GoogleGenAI({ apiKey });
+
+  const formattedCues = cues.map((c) => `[${c.id}] ${c.text}`).join("\n");
+  const validCueIds = new Set(cues.map((c) => c.id));
+
+  const translationRule =
+    sourceLang === "en"
+      ? "Do NOT include line translations (the video is already in English)."
+      : `Provide a natural English translation in 'translations' for EVERY cue ID listed (all ${cues.length} cues).`;
+
+  const allowedLevels = getCefrLevelsAtOrAbove(cefrLevel).join(", ");
+  const prompt = `You are an expert ${LANG_NAME[sourceLang]} language tutor creating interactive video subtitle annotations for an English-speaking learner.
+
+Target Minimum Difficulty: ${CEFR_GUIDE[cefrLevel]}
+Allowed CEFR Levels (inclusive and above): ${allowedLevels}
+Video Language: ${LANG_NAME[sourceLang]}
+Explanation Language: English (ALL meanings, notes, and translations MUST be in English).
+
+Instructions:
+1. ${translationRule}
+2. STRICT DIFFICULTY RULE: Identify ONLY words, idioms, phrasal verbs, and expressions whose true CEFR level is ${cefrLevel} or higher (${allowedLevels}). Exclude ALL words strictly below ${cefrLevel}. Always assign each item its honest CEFR level (do not inflate easy words). Aim for roughly 1–3 standout items per 2–4 cues when present; return an empty list if no terms meet ${cefrLevel}+.
+3. Prioritize idioms, phrasal verbs, and multi-word expressions (category: "idiom") alongside key vocabulary words (category: "word").
+4. CRITICAL: 'surfaceForm' MUST be the EXACT verbatim substring from the subtitle cue text so the app can highlight it accurately.
+5. Keep contextualMeaning concise (1–2 sentences) and specific to the dialogue context.
+6. Provide accurate 'reading' as ${READING_INSTRUCTION[sourceLang]}.
+
+Subtitle Cues:
+${formattedCues}`;
+
+  return withRetry(
+    async (attempt) => {
+      const strictSuffix =
+        attempt > 1
+          ? "\n\nIMPORTANT: Return ONLY valid, complete JSON strictly matching the schema. Do not truncate."
+          : "";
+
+      const response = await ai.models.generateContent({
+        model,
+        contents: prompt + strictSuffix,
+        config: {
+          responseMimeType: "application/json",
+          responseSchema: buildChunkSchema(sourceLang),
+          temperature: 0.2,
+        },
+      });
+
+      const finishReason = response.candidates?.[0]?.finishReason;
+      if (finishReason === "MAX_TOKENS") {
+        throw new ApiError("Gemini output hit MAX_TOKENS limit and was truncated.", {
+          status: 502,
+          retryable: false,
+          code: "MAX_TOKENS",
+        });
+      }
+
+      const rawText = response.text?.trim();
+      if (!rawText) {
+        throw new ApiError("Gemini returned an empty response.", {
+          status: 502,
+          retryable: true,
+          code: "EMPTY_RESPONSE",
+        });
+      }
+
+      let parsed: Record<string, unknown>;
+      try {
+        parsed = JSON.parse(rawText) as Record<string, unknown>;
+      } catch {
+        throw new ApiError("Gemini returned malformed JSON.", {
+          status: 502,
+          retryable: true,
+          code: "INVALID_JSON",
+        });
+      }
+
+      const vocabulary = normalizeVocabList(
+        parsed.vocabulary,
+        validCueIds,
+        cefrLevel,
+        cefrLevel
+      );
+
+      if (sourceLang === "en") {
+        return { vocabulary };
+      }
+
+      const rawTranslations = Array.isArray(parsed.translations) ? parsed.translations : [];
+      const translations = rawTranslations
+        .filter((t): t is Record<string, unknown> => Boolean(t && typeof t === "object"))
+        .map((t) => ({
+          cueId: Number(t.cueId),
+          englishTranslation: String(t.englishTranslation ?? "").trim(),
+        }))
+        .filter((t) => validCueIds.has(t.cueId) && t.englishTranslation.length > 0);
+
+      return { translations, vocabulary };
+    },
+    { maxAttempts: 3, timeoutMs: 30_000, baseDelayMs: 1000, maxDelayMs: 12_000 }
+  );
+}
+
+/**
+ * On-demand contextual lookup for any non-highlighted word clicked by the user.
+ */
+export async function lookupSingleWord(params: {
+  apiKey: string;
+  modelName?: string;
+  word: string;
+  cueId: number;
+  cueText: string;
+  prevCueText?: string;
+  nextCueText?: string;
+  sourceLang: SourceLanguage;
+  cefrLevel: CefrLevel;
+}): Promise<VocabEntry> {
+  const {
+    apiKey,
+    word,
+    cueId,
+    cueText,
+    prevCueText,
+    nextCueText,
+    sourceLang,
+    cefrLevel,
+  } = params;
+  const model = resolveModelName(params.modelName);
+  const ai = new GoogleGenAI({ apiKey });
+
+  const contextLines = [
+    prevCueText ? `Previous line: ${prevCueText}` : null,
+    `Current line [${cueId}]: ${cueText}`,
+    nextCueText ? `Next line: ${nextCueText}` : null,
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  const prompt = `You are a ${LANG_NAME[sourceLang]} language tutor. A ${cefrLevel} learner clicked on the word/segment "${word}" inside a video subtitle.
+
+Context:
+${contextLines}
+
+Instructions:
+- Explain "${word}" (or the natural idiom/phrase immediately containing "${word}" in this line) clearly in English.
+- Set 'cueIds' to [${cueId}].
+- Set 'surfaceForm' to the exact verbatim substring in the current line (usually "${word}", or the full expression if "${word}" is part of a set phrase/idiom).
+- Provide 'reading' as ${READING_INSTRUCTION[sourceLang]}.
+- Provide a clear contextual English meaning, usage note if helpful, and a natural example sentence.`;
+
+  return withRetry(
+    async () => {
+      const response = await ai.models.generateContent({
+        model,
+        contents: prompt,
+        config: {
+          responseMimeType: "application/json",
+          responseSchema: buildVocabItemSchema(sourceLang),
+          temperature: 0.2,
+        },
+      });
+
+      const rawText = response.text?.trim();
+      if (!rawText) {
+        throw new ApiError("Gemini returned an empty lookup response.", {
+          status: 502,
+          retryable: true,
+          code: "EMPTY_RESPONSE",
+        });
+      }
+
+      let parsed: Record<string, unknown>;
+      try {
+        parsed = JSON.parse(rawText) as Record<string, unknown>;
+      } catch {
+        throw new ApiError("Gemini returned malformed JSON for word lookup.", {
+          status: 502,
+          retryable: true,
+          code: "INVALID_JSON",
+        });
+      }
+
+      // Ensure cueId is attached
+      parsed.cueIds = [cueId];
+      if (!parsed.surfaceForm) parsed.surfaceForm = word;
+
+      const normalized = normalizeVocabList([parsed], new Set([cueId]), cefrLevel);
+      if (normalized.length === 0) {
+        throw new ApiError("Lookup result was missing required fields.", {
+          status: 502,
+          retryable: true,
+          code: "INVALID_JSON",
+        });
+      }
+
+      return { ...normalized[0], isOnDemand: true };
+    },
+    { maxAttempts: 3, timeoutMs: 15_000, baseDelayMs: 800, maxDelayMs: 8_000 }
+  );
+}

@@ -1,0 +1,218 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  chunkCues,
+  detectLanguageFromCues,
+  findActiveCueIndex,
+  parseSrt,
+} from "../srt";
+import {
+  ApiError,
+  classifyError,
+  computeBackoffMs,
+  parseRetryAfterMs,
+  withRetry,
+} from "../retry";
+import { tokenizeSubtitleLine } from "../tokenizer";
+import { normalizeVocabList } from "../gemini";
+import { getCefrLevelsAtOrAbove, isAtOrAboveCefr, type VocabEntry } from "../types";
+
+test("parseSrt handles BOM, CRLF, multi-line cues, and HTML tags", () => {
+  const raw = `\uFEFF1\r\n00:00:01,200 --> 00:00:04,500\r\n<i>We had to cut corners</i>\r\nto meet the deadline.\r\n\r\n2\r\n00:00:05,000 --> 00:00:08,250\r\n{\\an8}Don't give up!\r\n`;
+  const cues = parseSrt(raw);
+  assert.equal(cues.length, 2);
+  assert.equal(cues[0].id, 1);
+  assert.equal(cues[0].startMs, 1200);
+  assert.equal(cues[0].endMs, 4500);
+  assert.equal(cues[0].text, "We had to cut corners to meet the deadline.");
+  assert.equal(cues[1].text, "Don't give up!");
+});
+
+test("detectLanguageFromCues distinguishes en, zh, and ja", () => {
+  assert.equal(
+    detectLanguageFromCues([
+      { id: 1, startMs: 0, endMs: 1000, text: "Hello world, let us learn something new today." },
+    ]),
+    "en"
+  );
+  assert.equal(
+    detectLanguageFromCues([
+      { id: 1, startMs: 0, endMs: 1000, text: "今天天气真不错，我们一起去公园散步吧，顺便买点咖啡。" },
+    ]),
+    "zh"
+  );
+  assert.equal(
+    detectLanguageFromCues([
+      { id: 1, startMs: 0, endMs: 1000, text: "細かいミスは気にしないで、一歩ずつ着実に進もう。" },
+    ]),
+    "ja"
+  );
+});
+
+test("chunkCues and findActiveCueIndex work accurately", () => {
+  const cues = Array.from({ length: 95 }, (_, i) => ({
+    id: i + 1,
+    startMs: i * 2000,
+    endMs: i * 2000 + 1800,
+    text: `Line ${i + 1}`,
+  }));
+  const chunks = chunkCues(cues, 40);
+  assert.equal(chunks.length, 3);
+  assert.equal(chunks[0].length, 40);
+  assert.equal(chunks[2].length, 15);
+
+  assert.equal(findActiveCueIndex(cues, 2500), 1);
+  assert.equal(findActiveCueIndex(cues, 1900), -1);
+});
+
+test("tokenizeSubtitleLine highlights multi-word idioms & segments CJK words", () => {
+  const enVocab: VocabEntry[] = [
+    {
+      id: "cut_corners::1",
+      cueIds: [1],
+      surfaceForm: "cut corners",
+      lemma: "cut corners",
+      reading: "/kʌt ˈkɔːrnərz/",
+      partOfSpeech: "idiom",
+      category: "idiom",
+      cefrLevel: "B2",
+      contextualMeaning: "Take shortcuts sacrificing quality",
+      exampleSentence: { target: "Don't cut corners." },
+    },
+    {
+      id: "cut::1",
+      cueIds: [1],
+      surfaceForm: "cut",
+      lemma: "cut",
+      reading: "/kʌt/",
+      partOfSpeech: "verb",
+      category: "word",
+      cefrLevel: "A2",
+      contextualMeaning: "Slice",
+      exampleSentence: { target: "Cut the paper." },
+    },
+  ];
+
+  const enTokens = tokenizeSubtitleLine("We had to cut corners fast.", enVocab, "en");
+  const highlighted = enTokens.filter((t) => t.vocab);
+  assert.equal(highlighted.length, 1);
+  assert.equal(highlighted[0].text, "cut corners");
+
+  // Japanese segmentation + idiom highlight
+  const jaVocab: VocabEntry[] = [
+    {
+      id: "ki_ni_suru::1",
+      cueIds: [1],
+      surfaceForm: "気にしないで",
+      lemma: "気にする",
+      reading: "きにする · ki ni suru",
+      partOfSpeech: "expression",
+      category: "idiom",
+      cefrLevel: "B1",
+      contextualMeaning: "Don't worry about it",
+      exampleSentence: { target: "気にしないで。", english: "Don't worry." },
+    },
+  ];
+  const jaTokens = tokenizeSubtitleLine("細かいミスは気にしないで進もう。", jaVocab, "ja");
+  assert.equal(jaTokens.filter((t) => t.vocab).length, 1);
+  assert.ok(jaTokens.filter((t) => !t.vocab && t.isWordLike).length >= 3);
+});
+
+test("retry classifier fails fast on 401/404 and retries 429/503", async () => {
+  const e401 = classifyError({ status: 401, message: "API key not valid" });
+  assert.equal(e401.retryable, false);
+  assert.equal(e401.status, 401);
+
+  const e404 = classifyError({ status: 404, message: "Model not found" });
+  assert.equal(e404.retryable, false);
+
+  const e429 = classifyError({ status: 429, message: "RESOURCE_EXHAUSTED" });
+  assert.equal(e429.retryable, true);
+  assert.equal(e429.status, 429);
+
+  assert.equal(parseRetryAfterMs("3"), 3000);
+  const delay = computeBackoffMs(2, 1000, 15000, undefined, () => 0.5);
+  assert.equal(delay, 2000);
+
+  // Verify withRetry retries transient errors and succeeds
+  let attempts = 0;
+  const val = await withRetry(
+    async () => {
+      attempts++;
+      if (attempts < 3) {
+        throw new ApiError("Temporary 503", { status: 503, retryable: true });
+      }
+      return "ok";
+    },
+    { maxAttempts: 4, baseDelayMs: 10, maxDelayMs: 20 }
+  );
+  assert.equal(val, "ok");
+  assert.equal(attempts, 3);
+
+  // Verify withRetry fails immediately on 401
+  let fastFailAttempts = 0;
+  await assert.rejects(
+    withRetry(
+      async () => {
+        fastFailAttempts++;
+        throw new ApiError("Bad key", { status: 401, retryable: false });
+      },
+      { maxAttempts: 4, baseDelayMs: 10 }
+    )
+  );
+  assert.equal(fastFailAttempts, 1);
+});
+
+test("strict inclusive-and-above CEFR filtering keeps >= selected level only", () => {
+  assert.deepEqual(getCefrLevelsAtOrAbove("B2"), ["B2", "C1", "C2"]);
+  assert.equal(isAtOrAboveCefr("B1", "B2"), false);
+  assert.equal(isAtOrAboveCefr("B2", "B2"), true);
+  assert.equal(isAtOrAboveCefr("C1", "B2"), true);
+
+  const raw = [
+    {
+      cueIds: [1],
+      surfaceForm: "happy",
+      lemma: "happy",
+      reading: "/ˈhæpi/",
+      partOfSpeech: "adjective",
+      category: "word",
+      cefrLevel: "A1",
+      contextualMeaning: "Feeling joy",
+      exampleSentence: { target: "I am happy." },
+    },
+    {
+      cueIds: [1],
+      surfaceForm: "cut corners",
+      lemma: "cut corners",
+      reading: "/kʌt ˈkɔːrnərz/",
+      partOfSpeech: "idiom",
+      category: "idiom",
+      cefrLevel: "B2",
+      contextualMeaning: "Take shortcuts",
+      exampleSentence: { target: "Don't cut corners." },
+    },
+    {
+      cueIds: [1],
+      surfaceForm: "ubiquitous",
+      lemma: "ubiquitous",
+      reading: "/juːˈbɪkwɪtəs/",
+      partOfSpeech: "adjective",
+      category: "word",
+      cefrLevel: "C1",
+      contextualMeaning: "Found everywhere",
+      exampleSentence: { target: "Smartphones are ubiquitous." },
+    },
+  ];
+
+  const filtered = normalizeVocabList(raw, new Set([1]), "B2", "B2");
+  assert.deepEqual(
+    filtered.map((v) => v.lemma),
+    ["cut corners", "ubiquitous"]
+  );
+
+  // Without minCefr (on-demand user click lookup), lower-level words are still returned
+  const onDemand = normalizeVocabList([raw[0]], new Set([1]), "B2");
+  assert.equal(onDemand.length, 1);
+  assert.equal(onDemand[0].lemma, "happy");
+});

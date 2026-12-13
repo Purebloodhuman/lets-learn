@@ -1,0 +1,108 @@
+import type { SavedVocabItem } from "./types";
+
+function escapeCsvCell(value: string): string {
+  const safe = value.replace(/\r?\n/g, " ");
+  if (/[",]/.test(safe)) {
+    return `"${safe.replace(/"/g, '""')}"`;
+  }
+  return safe;
+}
+
+function triggerDownload(content: string, filename: string, mimeType: string): void {
+  const blob = new Blob(["\uFEFF" + content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+/**
+ * Export saved vocabulary as standard UTF-8 CSV (Excel / Google Sheets compatible).
+ */
+export function exportVocabCsv(items: SavedVocabItem[]): void {
+  const headers = [
+    "Word / Phrase",
+    "Surface Form",
+    "Reading",
+    "Language",
+    "CEFR",
+    "Category",
+    "Part of Speech",
+    "Contextual Meaning",
+    "Literal Meaning",
+    "Usage Note",
+    "Example Sentence",
+    "Example English",
+    "Source Video",
+    "Source Subtitle",
+  ];
+
+  const rows = items.map((item) =>
+    [
+      item.lemma,
+      item.surfaceForm,
+      item.reading || "",
+      item.sourceLang.toUpperCase(),
+      item.cefrLevel,
+      item.category,
+      item.partOfSpeech,
+      item.contextualMeaning,
+      item.literalMeaning || "",
+      item.usageNote || "",
+      item.exampleSentence.target,
+      item.exampleSentence.english || "",
+      item.videoTitle,
+      item.sourceSubtitleLine,
+    ]
+      .map(escapeCsvCell)
+      .join(",")
+  );
+
+  const csv = [headers.join(","), ...rows].join("\n");
+  triggerDownload(csv, `lets-learn-vocab-${Date.now()}.csv`, "text/csv;charset=utf-8");
+}
+
+/**
+ * Export saved vocabulary as Anki-ready Tab-Separated Values (Front / Back / Tags).
+ */
+export function exportVocabAnkiTsv(items: SavedVocabItem[]): void {
+  const cleanTab = (s: string) => s.replace(/\t/g, " ").replace(/\r?\n/g, "<br>");
+
+  const rows = items.map((item) => {
+    const front = [
+      `<b>${item.lemma}</b>`,
+      item.reading ? `<div style="color:#888">${item.reading}</div>` : "",
+      item.sourceSubtitleLine ? `<div style="margin-top:6px;font-size:0.9em">${item.sourceSubtitleLine}</div>` : "",
+    ]
+      .filter(Boolean)
+      .join("");
+
+    const back = [
+      `<b>${item.contextualMeaning}</b>`,
+      `<div style="color:#888">${item.partOfSpeech} · ${item.cefrLevel}</div>`,
+      item.literalMeaning ? `<div><i>Literal:</i> ${item.literalMeaning}</div>` : "",
+      item.usageNote ? `<div><i>Note:</i> ${item.usageNote}</div>` : "",
+      `<div style="margin-top:6px">${item.exampleSentence.target}${
+        item.exampleSentence.english ? ` — ${item.exampleSentence.english}` : ""
+      }</div>`,
+    ]
+      .filter(Boolean)
+      .join("");
+
+    const tags = [
+      "lets-learn",
+      item.sourceLang,
+      item.cefrLevel,
+      item.category,
+    ].join(" ");
+
+    return [cleanTab(front), cleanTab(back), cleanTab(tags)].join("\t");
+  });
+
+  const tsv = rows.join("\n");
+  triggerDownload(tsv, `lets-learn-anki-${Date.now()}.tsv`, "text/tab-separated-values;charset=utf-8");
+}
