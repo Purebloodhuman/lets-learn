@@ -10,6 +10,7 @@ const videoCard = document.getElementById("video-card");
 const videoTitleEl = document.getElementById("video-title");
 const trackSelect = document.getElementById("track-select");
 const cefrGrid = document.getElementById("cefr-grid");
+const burmeseCheckbox = document.getElementById("burmese-checkbox");
 const launchBtn = document.getElementById("launch-btn");
 const appUrlInput = document.getElementById("app-url-input");
 
@@ -40,10 +41,15 @@ function renderCefrButtons() {
 }
 
 async function init() {
-  const stored = await chrome.storage.local.get(["cefrLevel", "appUrl"]);
+  const stored = await chrome.storage.local.get(["cefrLevel", "appUrl", "includeBurmese"]);
   selectedCefr = stored.cefrLevel || "B1";
   appUrlInput.value = stored.appUrl || DEFAULT_APP_URL;
+  burmeseCheckbox.checked = Boolean(stored.includeBurmese);
   renderCefrButtons();
+
+  burmeseCheckbox.addEventListener("change", () => {
+    chrome.storage.local.set({ includeBurmese: burmeseCheckbox.checked });
+  });
 
   appUrlInput.addEventListener("change", () => {
     const cleaned = appUrlInput.value.trim().replace(/\/+$/, "") || DEFAULT_APP_URL;
@@ -124,7 +130,8 @@ launchBtn.addEventListener("click", () => {
       }
 
       const appUrl = appUrlInput.value.trim().replace(/\/+$/, "") || DEFAULT_APP_URL;
-      chrome.storage.local.set({ appUrl, cefrLevel: selectedCefr });
+      const includeBurmese = Boolean(burmeseCheckbox.checked);
+      chrome.storage.local.set({ appUrl, cefrLevel: selectedCefr, includeBurmese });
 
       chrome.runtime.sendMessage(
         {
@@ -137,6 +144,7 @@ launchBtn.addEventListener("click", () => {
             trackLabel: `${track.name}${track.isAuto ? " (Auto)" : ""}`,
             cues: res.cues,
             cefrLevel: selectedCefr,
+            includeBurmese,
           },
         },
         (handoff) => {

@@ -82,7 +82,7 @@
         return;
       }
 
-      const stored = await chrome.storage.local.get(["cefrLevel", "appUrl"]);
+      const stored = await chrome.storage.local.get(["cefrLevel", "appUrl", "includeBurmese"]);
       chrome.runtime.sendMessage({
         type: "HANDOFF_TO_APP",
         appUrl: stored.appUrl || "http://localhost:3005",
@@ -93,6 +93,7 @@
           trackLabel: `${best.name}${best.isAuto ? " (Auto)" : ""}`,
           cues: fetched.cues,
           cefrLevel: stored.cefrLevel || "B1",
+          includeBurmese: Boolean(stored.includeBurmese),
         },
       });
     } finally {

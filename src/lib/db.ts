@@ -1,6 +1,15 @@
 import { openDB, type DBSchema, type IDBPDatabase } from "idb";
 import type { CachedAnalysis, ReviewStats, SavedVocabItem } from "./types";
 
+interface StoredVideoBlob {
+  cacheKey: string;
+  blob: Blob;
+  fileName: string;
+  mimeType: string;
+  size: number;
+  savedAt: number;
+}
+
 interface LetsLearnDB extends DBSchema {
   analyses: {
     key: string;
@@ -12,10 +21,15 @@ interface LetsLearnDB extends DBSchema {
     value: SavedVocabItem;
     indexes: { "by-saved": number; "by-lang": string };
   };
+  videoBlobs: {
+    key: string;
+    value: StoredVideoBlob;
+  };
 }
 
 const DB_NAME = "lets-learn-db";
-const DB_VERSION = 1;
+const DB_VERSION = 2;
+const MAX_LOCAL_VIDEO_CACHE_BYTES = 500 * 1024 * 1024; // 500 MB cap per cached local video
 
 let dbPromise: Promise<IDBPDatabase<LetsLearnDB>> | null = null;
 
@@ -35,6 +49,9 @@ function getDb(): Promise<IDBPDatabase<LetsLearnDB>> {
           vocabStore.createIndex("by-saved", "savedAt");
           vocabStore.createIndex("by-lang", "sourceLang");
         }
+        if (!db.objectStoreNames.contains("videoBlobs")) {
+          db.createObjectStore("videoBlobs", { keyPath: "cacheKey" });
+        }
       },
     });
   }
@@ -46,8 +63,10 @@ export function buildCacheKey(params: {
   sourceLang: string;
   cefrLevel: string;
   modelName: string;
+  includeBurmese?: boolean;
 }): string {
-  return `${params.srtHash}::${params.sourceLang}::${params.cefrLevel}::${params.modelName.trim()}`;
+  const base = `${params.srtHash}::${params.sourceLang}::${params.cefrLevel}::${params.modelName.trim()}`;
+  return params.includeBurmese ? `${base}::my` : base;
 }
 
 export async function getCachedAnalysis(cacheKey: string): Promise<CachedAnalysis | undefined> {
@@ -69,6 +88,61 @@ export async function listRecentAnalyses(limit = 8): Promise<CachedAnalysis[]> {
 export async function deleteCachedAnalysis(cacheKey: string): Promise<void> {
   const db = await getDb();
   await db.delete("analyses", cacheKey);
+  await db.delete("videoBlobs", cacheKey).catch(() => {});
+}
+
+export async function saveCachedVideoBlob(
+  cacheKey: string,
+  file: File
+): Promise<boolean> {
+  if (file.size > MAX_LOCAL_VIDEO_CACHE_BYTES) {
+    return false;
+  }
+  try {
+    const db = await getDb();
+    await db.put("videoBlobs", {
+      cacheKey,
+      blob: file,
+      fileName: file.name,
+      mimeType: file.type || "video/mp4",
+      size: file.size,
+      savedAt: Date.now(),
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function getCachedVideoBlob(cacheKey: string): Promise<File | null> {
+  try {
+    const db = await getDb();
+    const record = await db.get("videoBlobs", cacheKey);
+    if (!record) return null;
+    return new File([record.blob], record.fileName, {
+      type: record.mimeType || "video/mp4",
+      lastModified: record.savedAt,
+    });
+  } catch {
+    return null;
+  }
+}
+
+export async function updateCachedLastTime(
+  cacheKey: string,
+  lastTimeMs: number
+): Promise<void> {
+  try {
+    const db = await getDb();
+    const existing = await db.get("analyses", cacheKey);
+    if (!existing) return;
+    await db.put("analyses", {
+      ...existing,
+      lastTimeMs: Math.max(0, Math.floor(lastTimeMs)),
+    });
+  } catch {
+    // Non-fatal
+  }
 }
 
 export async function getAllSavedVocab(): Promise<SavedVocabItem[]> {

@@ -5,6 +5,7 @@ import {
   buildCacheKey,
   getCachedAnalysis,
   saveCachedAnalysis,
+  saveCachedVideoBlob,
 } from "@/lib/db";
 import { ApiError, computeBackoffMs } from "@/lib/retry";
 import { chunkCues, hashText } from "@/lib/srt";
@@ -22,10 +23,15 @@ interface UseAnalysisQueueParams {
   srtText: string;
   cues: SubtitleCue[];
   videoTitle: string;
+  sourceKind: "local" | "youtube";
+  youtubeVideoId?: string;
+  trackLabel?: string;
+  localVideoFile?: File;
   sourceLang: SourceLanguage;
   cefrLevel: CefrLevel;
   apiKey: string;
   modelName: string;
+  includeBurmese: boolean;
 }
 
 function mergeVocab(existing: VocabEntry[], incoming: VocabEntry[]): VocabEntry[] {
@@ -75,20 +81,29 @@ export function useAnalysisQueue({
   srtText,
   cues,
   videoTitle,
+  sourceKind,
+  youtubeVideoId,
+  trackLabel,
+  localVideoFile,
   sourceLang,
   cefrLevel,
   apiKey,
   modelName,
+  includeBurmese,
 }: UseAnalysisQueueParams) {
   const [chunks, setChunks] = useState<ChunkState[]>([]);
   const [translations, setTranslations] = useState<Record<number, string>>({});
+  const [burmeseTranslations, setBurmeseTranslations] = useState<Record<number, string>>({});
   const [vocabulary, setVocabulary] = useState<VocabEntry[]>([]);
   const [loadedFromCache, setLoadedFromCache] = useState(false);
   const [fatalError, setFatalError] = useState<string | null>(null);
   const [rateLimited, setRateLimited] = useState(false);
+  const [activeCacheKey, setActiveCacheKey] = useState<string | null>(null);
 
   const cacheMetaRef = useRef<{ cacheKey: string; srtHash: string } | null>(null);
+  const hasStoredVideoRef = useRef<boolean>(false);
   const translationsRef = useRef<Record<number, string>>({});
+  const burmeseTranslationsRef = useRef<Record<number, string>>({});
   const vocabRef = useRef<VocabEntry[]>([]);
   const completedSetRef = useRef<Set<number>>(new Set());
   const totalChunksRef = useRef<number>(0);
@@ -103,20 +118,39 @@ export function useAnalysisQueue({
         cacheKey: meta.cacheKey,
         srtHash: meta.srtHash,
         videoTitle,
+        sourceKind,
+        youtubeVideoId,
+        trackLabel,
+        hasStoredVideo: hasStoredVideoRef.current,
+        srtText,
+        cues,
         sourceLang,
         cefrLevel,
         modelName,
+        includeBurmese,
         totalCues: cues.length,
         completedChunkIndices: Array.from(completedSetRef.current).sort((a, b) => a - b),
         totalChunks: totalChunksRef.current,
         translations: translationsRef.current,
+        burmeseTranslations: burmeseTranslationsRef.current,
         vocabulary: vocabRef.current,
         updatedAt: Date.now(),
       });
     } catch {
       // Non-fatal IndexedDB persistence failure
     }
-  }, [cefrLevel, cues.length, modelName, sourceLang, videoTitle]);
+  }, [
+    cefrLevel,
+    cues,
+    includeBurmese,
+    modelName,
+    sourceKind,
+    sourceLang,
+    srtText,
+    trackLabel,
+    videoTitle,
+    youtubeVideoId,
+  ]);
 
   const callAnalyzeChunkApi = useCallback(
     async (
@@ -139,6 +173,7 @@ export function useAnalysisQueue({
               cefrLevel,
               modelName,
               knownLemmas: vocabRef.current.map((v) => v.lemma),
+              includeBurmese,
             }),
           });
 
@@ -219,7 +254,7 @@ export function useAnalysisQueue({
         retryable: true,
       });
     },
-    [apiKey, cefrLevel, modelName, sourceLang]
+    [apiKey, cefrLevel, includeBurmese, modelName, sourceLang]
   );
 
   const runChunks = useCallback(
@@ -257,12 +292,28 @@ export function useAnalysisQueue({
           if (cancelledRef.current) return;
 
           if (result.translations && result.translations.length > 0) {
-            const nextTrans = { ...translationsRef.current };
+            const nextEn = { ...translationsRef.current };
+            const nextMy = { ...burmeseTranslationsRef.current };
+            let enChanged = false;
+            let myChanged = false;
             for (const tr of result.translations) {
-              nextTrans[tr.cueId] = tr.englishTranslation;
+              if (tr.englishTranslation) {
+                nextEn[tr.cueId] = tr.englishTranslation;
+                enChanged = true;
+              }
+              if (tr.burmeseTranslation) {
+                nextMy[tr.cueId] = tr.burmeseTranslation;
+                myChanged = true;
+              }
             }
-            translationsRef.current = nextTrans;
-            setTranslations(nextTrans);
+            if (enChanged) {
+              translationsRef.current = nextEn;
+              setTranslations(nextEn);
+            }
+            if (myChanged) {
+              burmeseTranslationsRef.current = nextMy;
+              setBurmeseTranslations(nextMy);
+            }
           }
 
           if (result.vocabulary.length > 0) {
@@ -349,8 +400,10 @@ export function useAnalysisQueue({
         sourceLang,
         cefrLevel,
         modelName,
+        includeBurmese,
       });
       cacheMetaRef.current = { cacheKey, srtHash };
+      setActiveCacheKey(cacheKey);
 
       const cueChunks = chunkCues(cues, 40);
       totalChunksRef.current = cueChunks.length;
@@ -358,12 +411,21 @@ export function useAnalysisQueue({
       const cached = await getCachedAnalysis(cacheKey).catch(() => undefined);
       if (cancelledRef.current) return;
 
+      hasStoredVideoRef.current = Boolean(cached?.hasStoredVideo);
+      if (sourceKind === "local" && localVideoFile && !hasStoredVideoRef.current) {
+        const savedBlob = await saveCachedVideoBlob(cacheKey, localVideoFile);
+        if (cancelledRef.current) return;
+        hasStoredVideoRef.current = savedBlob;
+      }
+
       const initialCompleted = new Set<number>(cached?.completedChunkIndices ?? []);
       completedSetRef.current = initialCompleted;
       translationsRef.current = cached?.translations ?? {};
+      burmeseTranslationsRef.current = cached?.burmeseTranslations ?? {};
       vocabRef.current = mergeVocab([], cached?.vocabulary ?? []);
 
       setTranslations(translationsRef.current);
+      setBurmeseTranslations(burmeseTranslationsRef.current);
       setVocabulary(vocabRef.current);
 
       const initialChunkStates: ChunkState[] = cueChunks.map((c, index) => ({
@@ -380,8 +442,15 @@ export function useAnalysisQueue({
 
       if (pendingIndices.length === 0 && cueChunks.length > 0) {
         setLoadedFromCache(true);
+        // Backfill cues/video metadata into any legacy cached record so 1-click resume works next time
+        if (!cached?.cues || !cached?.sourceKind || (sourceKind === "local" && !cached.hasStoredVideo && hasStoredVideoRef.current)) {
+          await persistCache();
+        }
         return;
       }
+
+      // Persist session cues & video metadata immediately so 1-click reopen is ready even mid-analysis
+      await persistCache();
 
       if (!apiKey.trim()) {
         setFatalError("Missing Gemini API key. Open Settings to add your key.");
@@ -396,7 +465,7 @@ export function useAnalysisQueue({
     return () => {
       cancelledRef.current = true;
     };
-  }, [apiKey, cefrLevel, cues, modelName, runChunks, sourceLang, srtText]);
+  }, [apiKey, cefrLevel, cues, includeBurmese, localVideoFile, modelName, persistCache, runChunks, sourceKind, sourceLang, srtText]);
 
   const retryFailedChunks = useCallback(() => {
     setFatalError(null);
@@ -438,6 +507,7 @@ export function useAnalysisQueue({
             sourceLang,
             cefrLevel,
             modelName,
+            includeBurmese,
           }),
         });
 
@@ -478,7 +548,7 @@ export function useAnalysisQueue({
         retryable: true,
       });
     },
-    [apiKey, cefrLevel, modelName, persistCache, sourceLang]
+    [apiKey, cefrLevel, includeBurmese, modelName, persistCache, sourceLang]
   );
 
   // Map cueId -> VocabEntry[] for O(1) lookup during video playback
@@ -507,8 +577,10 @@ export function useAnalysisQueue({
   }, [chunks]);
 
   return {
+    cacheKey: activeCacheKey,
     chunks,
     translations,
+    burmeseTranslations,
     vocabulary,
     vocabByCueId,
     loadedFromCache,

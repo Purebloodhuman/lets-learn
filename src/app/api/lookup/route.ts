@@ -25,6 +25,7 @@ export async function POST(request: NextRequest) {
       sourceLang?: SourceLanguage;
       cefrLevel?: CefrLevel;
       modelName?: string;
+      includeBurmese?: boolean;
     };
 
     const word = body.word?.trim();
@@ -57,6 +58,7 @@ export async function POST(request: NextRequest) {
       nextCueText: body.nextCueText,
       sourceLang: body.sourceLang,
       cefrLevel,
+      includeBurmese: Boolean(body.includeBurmese),
     });
 
     return NextResponse.json({ vocab });

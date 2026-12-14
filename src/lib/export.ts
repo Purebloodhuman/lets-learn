@@ -32,11 +32,13 @@ export function exportVocabCsv(items: SavedVocabItem[]): void {
     "CEFR",
     "Category",
     "Part of Speech",
-    "Contextual Meaning",
+    "Contextual Meaning (EN)",
+    "Burmese Meaning (MY)",
     "Literal Meaning",
     "Usage Note",
     "Example Sentence",
     "Example English",
+    "Example Burmese",
     "Source Video",
     "Source Subtitle",
   ];
@@ -51,10 +53,12 @@ export function exportVocabCsv(items: SavedVocabItem[]): void {
       item.category,
       item.partOfSpeech,
       item.contextualMeaning,
+      item.burmeseMeaning || "",
       item.literalMeaning || "",
       item.usageNote || "",
       item.exampleSentence.target,
       item.exampleSentence.english || "",
+      item.exampleSentence.burmese || "",
       item.videoTitle,
       item.sourceSubtitleLine,
     ]
@@ -83,12 +87,13 @@ export function exportVocabAnkiTsv(items: SavedVocabItem[]): void {
 
     const back = [
       `<b>${item.contextualMeaning}</b>`,
+      item.burmeseMeaning ? `<div style="margin-top:4px">${item.burmeseMeaning}</div>` : "",
       `<div style="color:#888">${item.partOfSpeech} · ${item.cefrLevel}</div>`,
       item.literalMeaning ? `<div><i>Literal:</i> ${item.literalMeaning}</div>` : "",
       item.usageNote ? `<div><i>Note:</i> ${item.usageNote}</div>` : "",
       `<div style="margin-top:6px">${item.exampleSentence.target}${
         item.exampleSentence.english ? ` — ${item.exampleSentence.english}` : ""
-      }</div>`,
+      }${item.exampleSentence.burmese ? `<br>${item.exampleSentence.burmese}` : ""}</div>`,
     ]
       .filter(Boolean)
       .join("");

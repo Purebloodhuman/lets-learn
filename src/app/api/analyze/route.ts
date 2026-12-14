@@ -22,6 +22,7 @@ export async function POST(request: NextRequest) {
       cefrLevel?: CefrLevel;
       modelName?: string;
       knownLemmas?: string[];
+      includeBurmese?: boolean;
     };
 
     if (!Array.isArray(body.cues) || body.cues.length === 0) {
@@ -58,6 +59,7 @@ export async function POST(request: NextRequest) {
       sourceLang: body.sourceLang,
       cefrLevel: body.cefrLevel,
       knownLemmas,
+      includeBurmese: Boolean(body.includeBurmese),
     });
 
     return NextResponse.json(result);

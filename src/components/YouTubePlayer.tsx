@@ -102,7 +102,9 @@ interface YouTubePlayerProps {
   activeCue: SubtitleCue | null;
   vocabForActiveCue: VocabEntry[];
   dualTranslation?: string;
+  burmeseTranslation?: string;
   sourceLang: SourceLanguage;
+  includeBurmese: boolean;
   currentTimeMs: number;
   durationMs: number;
   isPlaying: boolean;
@@ -136,7 +138,9 @@ export const YouTubePlayer = React.forwardRef<YouTubePlayerHandle, YouTubePlayer
       activeCue,
       vocabForActiveCue,
       dualTranslation,
+      burmeseTranslation,
       sourceLang,
+      includeBurmese,
       currentTimeMs,
       durationMs,
       isPlaying,
@@ -335,7 +339,9 @@ export const YouTubePlayer = React.forwardRef<YouTubePlayerHandle, YouTubePlayer
                 cue={activeCue}
                 vocabForCue={vocabForActiveCue}
                 dualTranslation={dualTranslation}
+                burmeseTranslation={burmeseTranslation}
                 sourceLang={sourceLang}
+                includeBurmese={includeBurmese}
                 showDualSubtitles={showDualSubtitles}
                 blurDualSubtitles={blurDualSubtitles}
                 fontSize={subtitleFontSize}
@@ -465,12 +471,12 @@ export const YouTubePlayer = React.forwardRef<YouTubePlayerHandle, YouTubePlayer
                 Auto-pause
               </button>
 
-              {sourceLang !== "en" && (
+              {(sourceLang !== "en" || includeBurmese) && (
                 <>
                   <button
                     type="button"
                     onClick={onToggleDualSubtitles}
-                    title="Toggle English dual subtitle (D)"
+                    title="Toggle dual subtitle (D)"
                     className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2.5 text-xs font-medium transition-colors cursor-pointer ${
                       showDualSubtitles
                         ? "border-[#38BDF8]/60 bg-[#38BDF8]/15 text-[#E0F2FE]"

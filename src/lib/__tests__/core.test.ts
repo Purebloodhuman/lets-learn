@@ -15,6 +15,7 @@ import {
 } from "../retry";
 import { tokenizeSubtitleLine } from "../tokenizer";
 import { normalizeVocabList } from "../gemini";
+import { buildCacheKey } from "../db";
 import {
   extractYouTubeVideoId,
   mapYouTubeLangCode,
@@ -308,4 +309,50 @@ test("YouTube URL extraction, language mapping, and json3 caption parsing", () =
   assert.equal(cues.length, 2);
   assert.equal(cues[0].text, "細かいミスは気にしないで");
   assert.ok(cues[0].endMs <= cues[1].startMs);
+});
+
+test("optional Burmese fields are preserved and separated in cache keys", () => {
+  const keyEnOnly = buildCacheKey({
+    srtHash: "abc123",
+    sourceLang: "en",
+    cefrLevel: "B2",
+    modelName: "gemini-3.5-flash-lite",
+    includeBurmese: false,
+  });
+  const keyWithMy = buildCacheKey({
+    srtHash: "abc123",
+    sourceLang: "en",
+    cefrLevel: "B2",
+    modelName: "gemini-3.5-flash-lite",
+    includeBurmese: true,
+  });
+  assert.notEqual(keyEnOnly, keyWithMy);
+  assert.ok(keyWithMy.endsWith("::my"));
+
+  const items = normalizeVocabList(
+    [
+      {
+        cueIds: [1],
+        surfaceForm: "cut corners",
+        lemma: "cut corners",
+        reading: "/kʌt ˈkɔːrnərz/",
+        partOfSpeech: "idiom",
+        category: "idiom",
+        cefrLevel: "B2",
+        contextualMeaning: "Take shortcuts sacrificing quality",
+        burmeseMeaning: "အရည်အသွေးလျှော့ပြီး အလွယ်လုပ်သည်",
+        exampleSentence: {
+          target: "Don't cut corners.",
+          burmese: "အလွယ်မလုပ်ပါနဲ့။",
+        },
+      },
+    ],
+    new Set([1]),
+    "B2",
+    { sourceLang: "en", minCefr: "B2" }
+  );
+
+  assert.equal(items.length, 1);
+  assert.equal(items[0].burmeseMeaning, "အရည်အသွေးလျှော့ပြီး အလွယ်လုပ်သည်");
+  assert.equal(items[0].exampleSentence.burmese, "အလွယ်မလုပ်ပါနဲ့။");
 });

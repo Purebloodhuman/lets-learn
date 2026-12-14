@@ -253,6 +253,17 @@ export function WordDetailCard({
           {selectedVocab.contextualMeaning}
         </p>
 
+        {selectedVocab.burmeseMeaning && (
+          <div className="mt-2.5 border-t border-[var(--border)] pt-2.5">
+            <span className="mb-0.5 inline-block rounded bg-[#FBBF24]/15 px-1.5 py-0.5 text-[11px] font-semibold text-[#FDE68A]">
+              မြန်မာ (Burmese)
+            </span>
+            <p className="myanmar-text mt-1 text-sm text-[#FEF3C7]">
+              {selectedVocab.burmeseMeaning}
+            </p>
+          </div>
+        )}
+
         {selectedVocab.literalMeaning && (
           <div className="mt-2.5 border-t border-[var(--border)] pt-2 text-xs text-[var(--muted)]">
             <span className="font-semibold text-[#FFE4E6]">Literal:</span>{" "}
@@ -298,6 +309,11 @@ export function WordDetailCard({
         {selectedVocab.exampleSentence.english && (
           <p className="text-xs leading-relaxed text-[#C9C1DC]">
             {selectedVocab.exampleSentence.english}
+          </p>
+        )}
+        {selectedVocab.exampleSentence.burmese && (
+          <p className="myanmar-text text-xs text-[#FDE68A]">
+            {selectedVocab.exampleSentence.burmese}
           </p>
         )}
       </div>

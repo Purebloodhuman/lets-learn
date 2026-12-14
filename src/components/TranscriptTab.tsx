@@ -11,7 +11,9 @@ interface TranscriptTabProps {
   activeCueId: number | null;
   vocabByCueId: Map<number, VocabEntry[]>;
   translations: Record<number, string>;
+  burmeseTranslations: Record<number, string>;
   sourceLang: SourceLanguage;
+  includeBurmese: boolean;
   onJumpToCue: (cue: SubtitleCue) => void;
   onSelectVocab: (vocab: VocabEntry, cue: SubtitleCue) => void;
 }
@@ -21,7 +23,9 @@ export function TranscriptTab({
   activeCueId,
   vocabByCueId,
   translations,
+  burmeseTranslations,
   sourceLang,
+  includeBurmese,
   onJumpToCue,
   onSelectVocab,
 }: TranscriptTabProps) {
@@ -46,9 +50,14 @@ export function TranscriptTab({
       if (onlyHighlighted && cueVocab.length === 0) return false;
       if (!q) return true;
       const trans = translations[cue.id]?.toLowerCase() ?? "";
-      return cue.text.toLowerCase().includes(q) || trans.includes(q);
+      const myTrans = burmeseTranslations[cue.id]?.toLowerCase() ?? "";
+      return (
+        cue.text.toLowerCase().includes(q) ||
+        trans.includes(q) ||
+        myTrans.includes(q)
+      );
     });
-  }, [cues, onlyHighlighted, query, translations, vocabByCueId]);
+  }, [burmeseTranslations, cues, onlyHighlighted, query, translations, vocabByCueId]);
 
   return (
     <div className="flex h-full flex-col gap-2.5">
@@ -101,6 +110,7 @@ export function TranscriptTab({
             const cueVocab = vocabByCueId.get(cue.id) ?? [];
             const segments = tokenizeSubtitleLine(cue.text, cueVocab, sourceLang);
             const dual = sourceLang !== "en" ? translations[cue.id] : undefined;
+            const myDual = includeBurmese ? burmeseTranslations[cue.id] : undefined;
 
             return (
               <div
@@ -157,6 +167,11 @@ export function TranscriptTab({
                 {dual && (
                   <p className="mt-1 text-[11px] leading-snug text-[var(--muted)]">
                     {dual}
+                  </p>
+                )}
+                {myDual && (
+                  <p className="myanmar-text mt-0.5 text-[11px] text-[#FDE68A]/90">
+                    {myDual}
                   </p>
                 )}
               </div>

@@ -21,7 +21,8 @@ interface ApiKeyModalProps {
   isOpen: boolean;
   apiKey: string;
   modelName: string;
-  onSave: (apiKey: string, modelName: string) => void;
+  includeBurmese: boolean;
+  onSave: (apiKey: string, modelName: string, includeBurmese: boolean) => void;
   onClose: () => void;
 }
 
@@ -29,11 +30,13 @@ export function ApiKeyModal({
   isOpen,
   apiKey,
   modelName,
+  includeBurmese,
   onSave,
   onClose,
 }: ApiKeyModalProps) {
   const [draftKey, setDraftKey] = useState(apiKey);
   const [draftModel, setDraftModel] = useState(modelName || DEFAULT_GEMINI_MODEL);
+  const [draftBurmese, setDraftBurmese] = useState(includeBurmese);
   const [showKey, setShowKey] = useState(false);
   const [testing, setTesting] = useState(false);
   const [status, setStatus] = useState<{
@@ -84,7 +87,7 @@ export function ApiKeyModal({
   }
 
   function handleSave() {
-    onSave(draftKey.trim(), draftModel.trim() || DEFAULT_GEMINI_MODEL);
+    onSave(draftKey.trim(), draftModel.trim() || DEFAULT_GEMINI_MODEL, draftBurmese);
     onClose();
   }
 
@@ -223,6 +226,33 @@ export function ApiKeyModal({
                 className="w-full rounded-xl border border-[var(--border)] bg-[var(--elevated)] px-3.5 py-2 font-mono text-xs text-[var(--text)] placeholder:text-[var(--muted)]/60 focus:border-[var(--primary)] focus:outline-none"
               />
             </div>
+          </div>
+
+          {/* Optional Second Explanation Language: Burmese */}
+          <div className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--elevated)]/70 px-3.5 py-3">
+            <div>
+              <div className="text-sm font-medium text-[var(--text)]">
+                Include Burmese (<span className="myanmar-text">မြန်မာ</span>) Meaning
+              </div>
+              <p className="text-xs text-[var(--muted)]">
+                Optional second language alongside English for meanings, examples, dual subtitles &amp; flashcards (adapts tone to video context).
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={draftBurmese}
+              onClick={() => setDraftBurmese((v) => !v)}
+              className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                draftBurmese ? "bg-[var(--primary)]" : "bg-[#342A4A]"
+              }`}
+            >
+              <span
+                className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                  draftBurmese ? "translate-x-6" : "translate-x-1"
+                }`}
+              />
+            </button>
           </div>
 
           {/* Test Result Banner */}

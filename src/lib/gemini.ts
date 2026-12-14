@@ -33,7 +33,10 @@ const CEFR_GUIDE: Record<CefrLevel, string> = {
   C2: "C2 Mastery (rare or idiomatic expressions, sophisticated phrasing, nuanced register/cultural subtext; HSK 6+ / JLPT N1+ equivalent)",
 };
 
-function buildVocabItemSchema(sourceLang: SourceLanguage): Schema {
+function buildVocabItemSchema(
+  sourceLang: SourceLanguage,
+  includeBurmese = false
+): Schema {
   const exampleProps: Record<string, Schema> = {
     target: {
       type: Type.STRING,
@@ -57,76 +60,104 @@ function buildVocabItemSchema(sourceLang: SourceLanguage): Schema {
     exampleRequired.push("english");
   }
 
+  if (includeBurmese) {
+    exampleProps.burmese = {
+      type: Type.STRING,
+      description:
+        "Natural Unicode Burmese (မြန်မာဘာသာ) translation of the example sentence, matching the tone/register of the dialogue context.",
+    };
+    exampleRequired.push("burmese");
+  }
+
+  const properties: Record<string, Schema> = {
+    cueIds: {
+      type: Type.ARRAY,
+      items: { type: Type.INTEGER },
+      description: "One or more cue IDs from the input where surfaceForm appears verbatim.",
+    },
+    surfaceForm: {
+      type: Type.STRING,
+      description:
+        "Exact verbatim substring as it appears in the subtitle text (preserving exact casing/characters/inflection).",
+    },
+    lemma: {
+      type: Type.STRING,
+      description: "Base dictionary form of the word, idiom, or phrasal verb.",
+    },
+    reading: {
+      type: Type.STRING,
+      description: READING_INSTRUCTION[sourceLang],
+    },
+    partOfSpeech: {
+      type: Type.STRING,
+      description: "Part of speech or phrase type (e.g. noun, verb, adjective, phrasal verb, idiom, expression).",
+    },
+    category: {
+      type: Type.STRING,
+      enum: ["word", "idiom"],
+      description: "Use 'idiom' for idioms, phrasal verbs, chengyu, slang phrases, or multi-word expressions; use 'word' for single vocabulary words.",
+    },
+    cefrLevel: {
+      type: Type.STRING,
+      enum: ["A1", "A2", "B1", "B2", "C1", "C2"],
+      description: "Estimated CEFR difficulty level of this term.",
+    },
+    contextualMeaning: {
+      type: Type.STRING,
+      description: "Clear, concise English meaning tailored specifically to how it is used in this scene.",
+    },
+    literalMeaning: {
+      type: Type.STRING,
+      description: "Optional literal translation in English when helpful (especially for idioms, chengyu, or figurative expressions).",
+    },
+    usageNote: {
+      type: Type.STRING,
+      description: "Optional short English tip on tone, register (casual/formal/slang), or grammar pattern.",
+    },
+    exampleSentence: {
+      type: Type.OBJECT,
+      properties: exampleProps,
+      required: exampleRequired,
+    },
+  };
+
+  const required = [
+    "cueIds",
+    "surfaceForm",
+    "lemma",
+    "reading",
+    "partOfSpeech",
+    "category",
+    "cefrLevel",
+    "contextualMeaning",
+    "exampleSentence",
+  ];
+
+  if (includeBurmese) {
+    properties.burmeseMeaning = {
+      type: Type.STRING,
+      description:
+        "Clear, contextual Unicode Burmese (မြန်မာဘာသာ) meaning matching the tone and register of the video context.",
+    };
+    required.push("burmeseMeaning");
+  }
+
   return {
     type: Type.OBJECT,
-    properties: {
-      cueIds: {
-        type: Type.ARRAY,
-        items: { type: Type.INTEGER },
-        description: "One or more cue IDs from the input where surfaceForm appears verbatim.",
-      },
-      surfaceForm: {
-        type: Type.STRING,
-        description:
-          "Exact verbatim substring as it appears in the subtitle text (preserving exact casing/characters/inflection).",
-      },
-      lemma: {
-        type: Type.STRING,
-        description: "Base dictionary form of the word, idiom, or phrasal verb.",
-      },
-      reading: {
-        type: Type.STRING,
-        description: READING_INSTRUCTION[sourceLang],
-      },
-      partOfSpeech: {
-        type: Type.STRING,
-        description: "Part of speech or phrase type (e.g. noun, verb, adjective, phrasal verb, idiom, expression).",
-      },
-      category: {
-        type: Type.STRING,
-        enum: ["word", "idiom"],
-        description: "Use 'idiom' for idioms, phrasal verbs, chengyu, slang phrases, or multi-word expressions; use 'word' for single vocabulary words.",
-      },
-      cefrLevel: {
-        type: Type.STRING,
-        enum: ["A1", "A2", "B1", "B2", "C1", "C2"],
-        description: "Estimated CEFR difficulty level of this term.",
-      },
-      contextualMeaning: {
-        type: Type.STRING,
-        description: "Clear, concise English meaning tailored specifically to how it is used in this scene.",
-      },
-      literalMeaning: {
-        type: Type.STRING,
-        description: "Optional literal translation in English when helpful (especially for idioms, chengyu, or figurative expressions).",
-      },
-      usageNote: {
-        type: Type.STRING,
-        description: "Optional short English tip on tone, register (casual/formal/slang), or grammar pattern.",
-      },
-      exampleSentence: {
-        type: Type.OBJECT,
-        properties: exampleProps,
-        required: exampleRequired,
-      },
-    },
-    required: [
-      "cueIds",
-      "surfaceForm",
-      "lemma",
-      "reading",
-      "partOfSpeech",
-      "category",
-      "cefrLevel",
-      "contextualMeaning",
-      "exampleSentence",
-    ],
+    properties,
+    required,
   };
 }
 
-function buildChunkSchema(sourceLang: SourceLanguage): Schema {
-  const vocabSchema = buildVocabItemSchema(sourceLang);
-  if (sourceLang === "en") {
+function buildChunkSchema(
+  sourceLang: SourceLanguage,
+  includeBurmese = false
+): Schema {
+  const vocabSchema = buildVocabItemSchema(sourceLang, includeBurmese);
+  const needEnglishLine = sourceLang !== "en";
+  const needBurmeseLine = includeBurmese;
+
+  if (!needEnglishLine && !needBurmeseLine) {
     return {
       type: Type.OBJECT,
       properties: {
@@ -140,6 +171,28 @@ function buildChunkSchema(sourceLang: SourceLanguage): Schema {
     };
   }
 
+  const transProps: Record<string, Schema> = {
+    cueId: { type: Type.INTEGER },
+  };
+  const transRequired = ["cueId"];
+
+  if (needEnglishLine) {
+    transProps.englishTranslation = {
+      type: Type.STRING,
+      description: "Natural, idiomatic English translation of this subtitle line.",
+    };
+    transRequired.push("englishTranslation");
+  }
+
+  if (needBurmeseLine) {
+    transProps.burmeseTranslation = {
+      type: Type.STRING,
+      description:
+        "Natural Unicode Burmese (မြန်မာဘာသာ) translation of this subtitle line, matching the video's tone and register.",
+    };
+    transRequired.push("burmeseTranslation");
+  }
+
   return {
     type: Type.OBJECT,
     properties: {
@@ -147,16 +200,10 @@ function buildChunkSchema(sourceLang: SourceLanguage): Schema {
         type: Type.ARRAY,
         items: {
           type: Type.OBJECT,
-          properties: {
-            cueId: { type: Type.INTEGER },
-            englishTranslation: {
-              type: Type.STRING,
-              description: "Natural, idiomatic English translation of this subtitle line.",
-            },
-          },
-          required: ["cueId", "englishTranslation"],
+          properties: transProps,
+          required: transRequired,
         },
-        description: "One English translation entry for every cue ID provided in the input.",
+        description: "One translation entry for every cue ID provided in the input.",
       },
       vocabulary: {
         type: Type.ARRAY,
@@ -245,12 +292,14 @@ export function normalizeVocabList(
       category,
       cefrLevel,
       contextualMeaning,
+      burmeseMeaning: obj.burmeseMeaning ? String(obj.burmeseMeaning).trim() : undefined,
       literalMeaning: obj.literalMeaning ? String(obj.literalMeaning).trim() : undefined,
       usageNote: obj.usageNote ? String(obj.usageNote).trim() : undefined,
       exampleSentence: {
         target: exTarget || surfaceForm,
         reading: ex.reading ? String(ex.reading).trim() : undefined,
         english: ex.english ? String(ex.english).trim() : undefined,
+        burmese: ex.burmese ? String(ex.burmese).trim() : undefined,
       },
     });
   }
@@ -308,8 +357,16 @@ export async function analyzeSubtitleChunk(params: {
   sourceLang: SourceLanguage;
   cefrLevel: CefrLevel;
   knownLemmas?: string[];
+  includeBurmese?: boolean;
 }): Promise<ChunkAnalysisResult> {
-  const { apiKey, cues, sourceLang, cefrLevel, knownLemmas = [] } = params;
+  const {
+    apiKey,
+    cues,
+    sourceLang,
+    cefrLevel,
+    knownLemmas = [],
+    includeBurmese = false,
+  } = params;
   const model = resolveModelName(params.modelName);
   const ai = new GoogleGenAI({ apiKey });
 
@@ -319,10 +376,20 @@ export async function analyzeSubtitleChunk(params: {
     new Set(knownLemmas.map((l) => l.trim()).filter(Boolean))
   ).slice(0, 250);
 
-  const translationRule =
-    sourceLang === "en"
-      ? "Do NOT include line translations (the video is already in English)."
-      : `Provide a natural English translation in 'translations' for EVERY cue ID listed (all ${cues.length} cues).`;
+  let translationRule: string;
+  if (sourceLang === "en" && !includeBurmese) {
+    translationRule = "Do NOT include line translations (the video is already in English).";
+  } else if (sourceLang === "en" && includeBurmese) {
+    translationRule = `Provide a natural Unicode Burmese (မြန်မာဘာသာ) translation in 'translations' (burmeseTranslation) for EVERY cue ID listed (all ${cues.length} cues), adapting the Burmese tone/register to match the video context (e.g., casual spoken for vlogs/anime/conversation, formal/polite for news/lectures). Do NOT include English-to-English translations.`;
+  } else if (includeBurmese) {
+    translationRule = `Provide BOTH a natural English translation (englishTranslation) AND a natural Unicode Burmese translation (burmeseTranslation, matching the video's tone/register) in 'translations' for EVERY cue ID listed (all ${cues.length} cues).`;
+  } else {
+    translationRule = `Provide a natural English translation in 'translations' for EVERY cue ID listed (all ${cues.length} cues).`;
+  }
+
+  const burmeseVocabRule = includeBurmese
+    ? `\n8. BURMESE SECOND LANGUAGE: For every vocabulary item, also provide 'burmeseMeaning' and 'exampleSentence.burmese' in clean Unicode Burmese (မြန်မာဘာသာ), adapting register/tone naturally to match the video's context (spoken/casual vs. formal/academic).`
+    : "";
 
   const dedupeRule =
     cleanKnownLemmas.length > 0
@@ -330,12 +397,12 @@ export async function analyzeSubtitleChunk(params: {
       : `NO DUPLICATES: Never repeat the same lemma twice in your output. If a word or phrase appears in multiple cues, emit ONE entry containing all matching cueIds.`;
 
   const allowedLevels = getCefrLevelsAtOrAbove(cefrLevel).join(", ");
-  const prompt = `You are an expert ${LANG_NAME[sourceLang]} language tutor creating interactive video subtitle annotations for an English-speaking learner.
+  const prompt = `You are an expert ${LANG_NAME[sourceLang]} language tutor creating interactive video subtitle annotations for a learner.
 
 Target Minimum Difficulty: ${CEFR_GUIDE[cefrLevel]}
 Allowed CEFR Levels (inclusive and above): ${allowedLevels}
 Video Language: ${LANG_NAME[sourceLang]}
-Explanation Language: English (ALL meanings, notes, and translations MUST be in English).
+Explanation Languages: ${includeBurmese ? "English AND Burmese (မြန်မာဘာသာ, matching the video's tone and register)" : "English"}
 
 Instructions:
 1. ${translationRule}
@@ -344,7 +411,7 @@ Instructions:
 4. Prioritize idioms, phrasal verbs, and multi-word expressions (category: "idiom") alongside key vocabulary words (category: "word").
 5. CRITICAL: 'surfaceForm' MUST be the EXACT verbatim substring from the subtitle cue text so the app can highlight it accurately.
 6. Keep contextualMeaning concise (1–2 sentences) and specific to the dialogue context.
-7. Provide accurate 'reading' as ${READING_INSTRUCTION[sourceLang]}.
+7. Provide accurate 'reading' as ${READING_INSTRUCTION[sourceLang]}.${burmeseVocabRule}
 
 Subtitle Cues:
 ${formattedCues}`;
@@ -361,7 +428,7 @@ ${formattedCues}`;
         contents: prompt + strictSuffix,
         config: {
           responseMimeType: "application/json",
-          responseSchema: buildChunkSchema(sourceLang),
+          responseSchema: buildChunkSchema(sourceLang, includeBurmese),
           temperature: 0.2,
         },
       });
@@ -401,7 +468,7 @@ ${formattedCues}`;
         excludeLemmas: cleanKnownLemmas,
       });
 
-      if (sourceLang === "en") {
+      if (sourceLang === "en" && !includeBurmese) {
         return { vocabulary };
       }
 
@@ -410,9 +477,18 @@ ${formattedCues}`;
         .filter((t): t is Record<string, unknown> => Boolean(t && typeof t === "object"))
         .map((t) => ({
           cueId: Number(t.cueId),
-          englishTranslation: String(t.englishTranslation ?? "").trim(),
+          englishTranslation: t.englishTranslation
+            ? String(t.englishTranslation).trim()
+            : undefined,
+          burmeseTranslation: t.burmeseTranslation
+            ? String(t.burmeseTranslation).trim()
+            : undefined,
         }))
-        .filter((t) => validCueIds.has(t.cueId) && t.englishTranslation.length > 0);
+        .filter(
+          (t) =>
+            validCueIds.has(t.cueId) &&
+            (Boolean(t.englishTranslation) || Boolean(t.burmeseTranslation))
+        );
 
       return { translations, vocabulary };
     },
@@ -433,6 +509,7 @@ export async function lookupSingleWord(params: {
   nextCueText?: string;
   sourceLang: SourceLanguage;
   cefrLevel: CefrLevel;
+  includeBurmese?: boolean;
 }): Promise<VocabEntry> {
   const {
     apiKey,
@@ -443,6 +520,7 @@ export async function lookupSingleWord(params: {
     nextCueText,
     sourceLang,
     cefrLevel,
+    includeBurmese = false,
   } = params;
   const model = resolveModelName(params.modelName);
   const ai = new GoogleGenAI({ apiKey });
@@ -455,6 +533,10 @@ export async function lookupSingleWord(params: {
     .filter(Boolean)
     .join("\n");
 
+  const burmeseLookupNote = includeBurmese
+    ? `\n- Also provide 'burmeseMeaning' and 'exampleSentence.burmese' in natural Unicode Burmese (မြန်မာဘာသာ) matching the tone and register of the video dialogue.`
+    : "";
+
   const prompt = `You are a ${LANG_NAME[sourceLang]} language tutor. A ${cefrLevel} learner clicked on the word/segment "${word}" inside a video subtitle.
 
 Context:
@@ -465,7 +547,7 @@ Instructions:
 - Set 'cueIds' to [${cueId}].
 - Set 'surfaceForm' to the exact verbatim substring in the current line (usually "${word}", or the full expression if "${word}" is part of a set phrase/idiom).
 - Provide 'reading' as ${READING_INSTRUCTION[sourceLang]}.
-- Provide a clear contextual English meaning, usage note if helpful, and a natural example sentence.`;
+- Provide a clear contextual English meaning, usage note if helpful, and a natural example sentence.${burmeseLookupNote}`;
 
   return withRetry(
     async () => {
@@ -474,7 +556,7 @@ Instructions:
         contents: prompt,
         config: {
           responseMimeType: "application/json",
-          responseSchema: buildVocabItemSchema(sourceLang),
+          responseSchema: buildVocabItemSchema(sourceLang, includeBurmese),
           temperature: 0.2,
         },
       });

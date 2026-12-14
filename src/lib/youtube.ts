@@ -7,6 +7,7 @@ export interface ExtensionYouTubePayload {
   trackLabel?: string;
   cues: SubtitleCue[];
   cefrLevel?: CefrLevel;
+  includeBurmese?: boolean;
 }
 
 /**

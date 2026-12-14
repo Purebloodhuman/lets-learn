@@ -26,7 +26,7 @@ import {
   type SourceLanguage,
   type SubtitleCue,
 } from "@/lib/types";
-import { detectLanguageFromCues, parseSrt } from "@/lib/srt";
+import { detectLanguageFromCues, formatTime, parseSrt } from "@/lib/srt";
 import {
   extractYouTubeVideoId,
   serializeCuesForHash,
@@ -37,13 +37,16 @@ import type { MediaSource } from "./VideoWorkspace";
 interface UploadSetupProps {
   apiKeySet: boolean;
   modelName: string;
+  includeBurmese: boolean;
   extensionConnected: boolean;
   pendingYouTubeImport: ExtensionYouTubePayload | null;
   recentAnalyses: CachedAnalysis[];
   savedVocabCount: number;
+  onToggleBurmese: () => void;
   onOpenSettings: () => void;
   onOpenReview: () => void;
   onDeleteCache: (cacheKey: string) => void;
+  onOpenCachedSession: (cached: CachedAnalysis) => Promise<string | null>;
   onClearPendingImport: () => void;
   onStartSession: (params: {
     mediaSource: MediaSource;
@@ -57,13 +60,16 @@ interface UploadSetupProps {
 export function UploadSetup({
   apiKeySet,
   modelName,
+  includeBurmese,
   extensionConnected,
   pendingYouTubeImport,
   recentAnalyses,
   savedVocabCount,
+  onToggleBurmese,
   onOpenSettings,
   onOpenReview,
   onDeleteCache,
+  onOpenCachedSession,
   onClearPendingImport,
   onStartSession,
 }: UploadSetupProps) {
@@ -87,9 +93,13 @@ export function UploadSetup({
     pendingYouTubeImport?.cefrLevel ?? "B1"
   );
   const [error, setError] = useState<string | null>(null);
+  const [openingCacheKey, setOpeningCacheKey] = useState<string | null>(null);
+  const [cacheNotice, setCacheNotice] = useState<string | null>(null);
 
   const videoInputRef = useRef<HTMLInputElement>(null);
   const srtInputRef = useRef<HTMLInputElement>(null);
+  const reattachVideoInputRef = useRef<HTMLInputElement>(null);
+  const pendingReattachCacheRef = useRef<CachedAnalysis | null>(null);
 
   // Sync if extension delivers a pending import while on this screen
   React.useEffect(() => {
@@ -539,11 +549,42 @@ export function UploadSetup({
             </div>
             <p className="text-xs text-[var(--muted)]">
               {sourceLang === "en"
-                ? "English meanings & IPA readings · Single subtitle mode (no dual translation needed)."
-                : `English meanings, ${
+                ? includeBurmese
+                  ? "English + Burmese meanings, IPA readings & toggleable Burmese dual subtitles."
+                  : "English meanings & IPA readings · Single subtitle mode (no dual translation needed)."
+                : `English${includeBurmese ? " + Burmese" : ""} meanings, ${
                     sourceLang === "zh" ? "Pinyin" : "Furigana + Romaji"
-                  } readings & toggleable English dual subtitles.`}
+                  } readings & toggleable ${
+                    includeBurmese ? "English + Burmese" : "English"
+                  } dual subtitles.`}
             </p>
+
+            {/* Optional Burmese Second Explanation Language Toggle */}
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border)] bg-[var(--elevated)]/70 px-3 py-2">
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-[var(--text)]">
+                  + Burmese (<span className="myanmar-text">မြန်မာ</span>) Meaning
+                </div>
+                <div className="text-[11px] text-[var(--muted)]">
+                  Optional 2nd language alongside English (adapts tone to video context)
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={includeBurmese}
+                onClick={onToggleBurmese}
+                className={`relative inline-flex h-5 w-10 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                  includeBurmese ? "bg-[#FBBF24]" : "bg-[#342A4A]"
+                }`}
+              >
+                <span
+                  className={`inline-block h-3.5 w-3.5 transform rounded-full bg-[#100D16] transition-transform ${
+                    includeBurmese ? "translate-x-5" : "translate-x-1"
+                  }`}
+                />
+              </button>
+            </div>
           </div>
 
           {/* CEFR Difficulty */}
@@ -630,44 +671,152 @@ export function UploadSetup({
       {/* Cached Analyses Section */}
       {recentAnalyses.length > 0 && (
         <section className="mt-8">
-          <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-[var(--text)]">
-            <Clock className="h-4 w-4 text-[#38BDF8]" />
-            <span>Cached Subtitle Analyses (Instant Reload)</span>
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-sm font-semibold text-[var(--text)]">
+              <Clock className="h-4 w-4 text-[#38BDF8]" />
+              <span>Cached Videos (Click to Resume)</span>
+            </div>
+            <span className="text-xs text-[var(--muted)]">
+              Instant reopen — no re-upload or Gemini calls needed
+            </span>
           </div>
+
+          {cacheNotice && (
+            <div className="mb-3 flex items-center gap-2 rounded-xl border border-[#FBBF24]/40 bg-[#FBBF24]/10 px-3.5 py-2 text-xs text-[#FEF3C7]">
+              <AlertCircle className="h-4 w-4 shrink-0 text-[#FBBF24]" />
+              <span>{cacheNotice}</span>
+            </div>
+          )}
+
+          <input
+            ref={reattachVideoInputRef}
+            type="file"
+            accept="video/*,.mp4,.webm,.mkv,.mov,.m4v"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              const cached = pendingReattachCacheRef.current;
+              e.target.value = "";
+              if (!f || !cached || !cached.cues?.length) return;
+              pendingReattachCacheRef.current = null;
+              setCacheNotice(null);
+              onStartSession({
+                mediaSource: { kind: "local", videoFile: f },
+                srtText: cached.srtText || "",
+                cues: cached.cues,
+                sourceLang: cached.sourceLang,
+                cefrLevel: cached.cefrLevel,
+              });
+            }}
+          />
+
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            {recentAnalyses.map((item) => (
-              <div
-                key={item.cacheKey}
-                className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--card)] px-4 py-3"
-              >
-                <div className="min-w-0">
-                  <div className="truncate text-sm font-medium text-[var(--text)]">
-                    {item.videoTitle}
-                  </div>
-                  <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-[var(--muted)]">
-                    <span className="uppercase">{item.sourceLang}</span>
-                    <span>·</span>
-                    <span>{item.cefrLevel}+</span>
-                    <span>·</span>
-                    <span>{item.vocabulary.length} terms</span>
-                    <span>·</span>
-                    <span className="font-mono text-[11px]">{item.modelName}</span>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => onDeleteCache(item.cacheKey)}
-                  title="Clear cached analysis"
-                  className="rounded-lg p-1.5 text-[var(--muted)] transition-colors hover:bg-[var(--elevated)] hover:text-[#FB7185] cursor-pointer"
+            {recentAnalyses.map((item) => {
+              const isYouTube =
+                item.sourceKind === "youtube" &&
+                Boolean(item.youtubeVideoId) &&
+                Boolean(item.cues?.length);
+              const isLocalReady =
+                item.sourceKind === "local" &&
+                Boolean(item.hasStoredVideo) &&
+                Boolean(item.cues?.length);
+              const isOneClickReady = isYouTube || isLocalReady;
+              const isOpening = openingCacheKey === item.cacheKey;
+
+              return (
+                <div
+                  key={item.cacheKey}
+                  className="group flex items-center justify-between gap-2 rounded-xl border border-[var(--border)] bg-[var(--card)] transition-colors hover:border-[#38BDF8]/60 hover:bg-[var(--elevated)]/60"
                 >
-                  <Trash2 className="h-4 w-4" />
-                </button>
-              </div>
-            ))}
+                  <button
+                    type="button"
+                    disabled={isOpening}
+                    onClick={async () => {
+                      setCacheNotice(null);
+                      setOpeningCacheKey(item.cacheKey);
+                      try {
+                        const msg = await onOpenCachedSession(item);
+                        if (msg === "NEEDS_LOCAL_VIDEO" && item.cues?.length) {
+                          pendingReattachCacheRef.current = item;
+                          setCacheNotice(
+                            "This video was too large to cache locally — pick the video file to resume instantly with your cached subtitles."
+                          );
+                          reattachVideoInputRef.current?.click();
+                        } else if (msg) {
+                          setCacheNotice(msg);
+                        }
+                      } finally {
+                        setOpeningCacheKey(null);
+                      }
+                    }}
+                    className="flex min-w-0 flex-1 items-center gap-3 px-4 py-3 text-left cursor-pointer disabled:opacity-60"
+                  >
+                    <div
+                      className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${
+                        isOneClickReady
+                          ? "bg-[var(--primary)]/15 text-[#FB7185] group-hover:bg-[var(--primary)] group-hover:text-white"
+                          : "bg-[var(--elevated)] text-[var(--muted)]"
+                      } transition-colors`}
+                    >
+                      {isYouTube ? (
+                        <Youtube className="h-4 w-4" />
+                      ) : (
+                        <Play className="h-4 w-4 fill-current" />
+                      )}
+                    </div>
+
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-sm font-medium text-[var(--text)]">
+                        {item.videoTitle}
+                      </div>
+                      <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-[var(--muted)]">
+                        <span className="uppercase">{item.sourceLang}</span>
+                        <span>·</span>
+                        <span>{item.cefrLevel}+</span>
+                        {item.includeBurmese && (
+                          <>
+                            <span>·</span>
+                            <span className="text-[#FDE68A]">+MY</span>
+                          </>
+                        )}
+                        <span>·</span>
+                        <span>{item.vocabulary.length} terms</span>
+                        {item.lastTimeMs && item.lastTimeMs > 2000 ? (
+                          <>
+                            <span>·</span>
+                            <span className="text-[#38BDF8]">
+                              {formatTime(item.lastTimeMs)}
+                            </span>
+                          </>
+                        ) : null}
+                        {!isOneClickReady && (
+                          <>
+                            <span>·</span>
+                            <span className="text-[#FBBF24]">Re-load once to enable 1-click</span>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onDeleteCache(item.cacheKey);
+                    }}
+                    title="Delete cached video & analysis"
+                    className="mr-2 rounded-lg p-1.5 text-[var(--muted)] transition-colors hover:bg-[var(--card)] hover:text-[#FB7185] cursor-pointer"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                </div>
+              );
+            })}
           </div>
           <p className="mt-2 flex items-center gap-1.5 text-xs text-[var(--muted)]">
             <BookOpen className="h-3.5 w-3.5" />
-            Re-opening the same YouTube video or .srt file with the same settings loads instantly from IndexedDB with zero API calls.
+            Both YouTube videos and local videos (up to 500 MB) are cached in IndexedDB for 1-click resume.
           </p>
         </section>
       )}

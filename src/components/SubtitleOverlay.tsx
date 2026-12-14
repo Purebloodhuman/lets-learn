@@ -9,7 +9,9 @@ interface SubtitleOverlayProps {
   cue: SubtitleCue | null;
   vocabForCue: VocabEntry[];
   dualTranslation?: string;
+  burmeseTranslation?: string;
   sourceLang: SourceLanguage;
+  includeBurmese: boolean;
   showDualSubtitles: boolean;
   blurDualSubtitles: boolean;
   fontSize: "sm" | "md" | "lg";
@@ -29,7 +31,9 @@ export function SubtitleOverlay({
   cue,
   vocabForCue,
   dualTranslation,
+  burmeseTranslation,
   sourceLang,
+  includeBurmese,
   showDualSubtitles,
   blurDualSubtitles,
   fontSize,
@@ -45,9 +49,11 @@ export function SubtitleOverlay({
 
   if (!cue) return null;
 
-  // Dual subtitles are strictly for Chinese & Japanese videos, never English
-  const shouldShowDual =
+  // English dual line is shown for zh/ja only; Burmese dual line is shown when includeBurmese is enabled (including for English videos)
+  const shouldShowEnglishDual =
     sourceLang !== "en" && showDualSubtitles && Boolean(dualTranslation);
+  const shouldShowBurmeseDual =
+    includeBurmese && showDualSubtitles && Boolean(burmeseTranslation);
 
   return (
     <div
@@ -112,15 +118,24 @@ export function SubtitleOverlay({
         })}
       </div>
 
-      {/* Dual English Subtitle Line (Chinese & Japanese videos only) */}
-      {shouldShowDual && (
+      {/* Dual Subtitle Lines */}
+      {(shouldShowEnglishDual || shouldShowBurmeseDual) && (
         <div
-          className={`mt-1.5 text-sm leading-snug text-[#C9C1DC] ${
+          className={`mt-1.5 space-y-0.5 ${
             blurDualSubtitles ? "dual-blur select-none" : ""
           }`}
           title={blurDualSubtitles ? "Hover to reveal translation" : undefined}
         >
-          {dualTranslation}
+          {shouldShowEnglishDual && (
+            <div className="text-sm leading-snug text-[#C9C1DC]">
+              {dualTranslation}
+            </div>
+          )}
+          {shouldShowBurmeseDual && (
+            <div className="myanmar-text text-sm text-[#FDE68A]">
+              {burmeseTranslation}
+            </div>
+          )}
         </div>
       )}
     </div>

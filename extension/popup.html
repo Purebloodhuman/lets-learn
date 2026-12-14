@@ -96,6 +96,23 @@
       border-color: #38BDF8;
       color: #E0F2FE;
     }
+    .toggle-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      background: #251E35;
+      border: 1px solid #342A4A;
+      border-radius: 9px;
+      padding: 8px 10px;
+      margin-top: 8px;
+      cursor: pointer;
+    }
+    .toggle-row input[type="checkbox"] {
+      width: auto;
+      accent-color: #FBBF24;
+      cursor: pointer;
+    }
     .cta {
       width: 100%;
       background: #E11D48;
@@ -148,6 +165,11 @@
       <label>Minimum CEFR Level (Strict +)</label>
       <div id="cefr-grid" class="cefr-grid"></div>
     </div>
+
+    <label class="toggle-row" for="burmese-checkbox" style="text-transform:none;letter-spacing:0;margin-bottom:0;color:#F8F7FC;">
+      <span>+ Burmese (မြန်မာ) Meaning</span>
+      <input id="burmese-checkbox" type="checkbox" />
+    </label>
 
     <button id="launch-btn" type="button" class="cta">Open in Let's Learn</button>
   </div>

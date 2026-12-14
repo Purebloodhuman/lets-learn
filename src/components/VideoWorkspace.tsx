@@ -15,6 +15,7 @@ import {
   Youtube,
 } from "lucide-react";
 import { useAnalysisQueue } from "@/hooks/useAnalysisQueue";
+import { updateCachedLastTime } from "@/lib/db";
 import { findActiveCueIndex } from "@/lib/srt";
 import type {
   AppSettings,
@@ -40,6 +41,7 @@ interface VideoWorkspaceProps {
   cues: SubtitleCue[];
   sourceLang: SourceLanguage;
   cefrLevel: CefrLevel;
+  initialTimeMs?: number;
   settings: AppSettings;
   savedItems: SavedVocabItem[];
   savedIds: Set<string>;
@@ -64,6 +66,7 @@ export function VideoWorkspace({
   cues,
   sourceLang,
   cefrLevel,
+  initialTimeMs,
   settings,
   savedItems,
   savedIds,
@@ -76,7 +79,7 @@ export function VideoWorkspace({
 }: VideoWorkspaceProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const ytRef = useRef<YouTubePlayerHandle | null>(null);
-  const [videoUrl, setVideoUrl] = useState<string>("");
+  const [videoUrl, setVideoUrl] = useState<string | undefined>(undefined);
   const [currentTimeMs, setCurrentTimeMs] = useState(0);
   const [durationMs, setDurationMs] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -99,7 +102,7 @@ export function VideoWorkspace({
   // Create & clean up local ObjectURL for local video mode
   useEffect(() => {
     if (mediaSource.kind !== "local") {
-      setVideoUrl("");
+      setVideoUrl(undefined);
       return;
     }
     const url = URL.createObjectURL(mediaSource.videoFile);
@@ -111,7 +114,9 @@ export function VideoWorkspace({
 
   // Run chunked Gemini analysis with IndexedDB cache + retry queue
   const {
+    cacheKey,
     translations,
+    burmeseTranslations,
     vocabulary,
     vocabByCueId,
     loadedFromCache,
@@ -124,11 +129,48 @@ export function VideoWorkspace({
     srtText,
     cues,
     videoTitle,
+    sourceKind: mediaSource.kind,
+    youtubeVideoId: mediaSource.kind === "youtube" ? mediaSource.videoId : undefined,
+    trackLabel: mediaSource.kind === "youtube" ? mediaSource.trackLabel : undefined,
+    localVideoFile: mediaSource.kind === "local" ? mediaSource.videoFile : undefined,
     sourceLang,
     cefrLevel,
     apiKey: settings.apiKey,
     modelName: settings.modelName,
+    includeBurmese: settings.includeBurmese,
   });
+
+  // Restore saved resume timestamp once when opening a cached session
+  const restoredTimeRef = useRef(false);
+  useEffect(() => {
+    restoredTimeRef.current = false;
+  }, [mediaSource]);
+
+  useEffect(() => {
+    if (!initialTimeMs || initialTimeMs < 1500 || restoredTimeRef.current) return;
+    if (isYouTube) {
+      if (durationMs > 0) {
+        restoredTimeRef.current = true;
+        ytRef.current?.seekMs(initialTimeMs);
+      }
+      return;
+    }
+    const video = videoRef.current;
+    if (video && durationMs > 0) {
+      restoredTimeRef.current = true;
+      video.currentTime = initialTimeMs / 1000;
+      setCurrentTimeMs(initialTimeMs);
+    }
+  }, [durationMs, initialTimeMs, isYouTube]);
+
+  // Periodically save playback position to IndexedDB for 1-click resume
+  const lastSavedPosRef = useRef(0);
+  useEffect(() => {
+    if (!cacheKey || currentTimeMs < 1000) return;
+    if (Math.abs(currentTimeMs - lastSavedPosRef.current) < 4000) return;
+    lastSavedPosRef.current = currentTimeMs;
+    void updateCachedLastTime(cacheKey, currentTimeMs);
+  }, [cacheKey, currentTimeMs]);
 
   // Track local HTML5 video playback events smoothly
   useEffect(() => {
@@ -275,7 +317,10 @@ export function VideoWorkspace({
       } else if (e.key === "ArrowRight") {
         e.preventDefault();
         handleNextCue();
-      } else if ((e.key === "d" || e.key === "D") && sourceLang !== "en") {
+      } else if (
+        (e.key === "d" || e.key === "D") &&
+        (sourceLang !== "en" || settings.includeBurmese)
+      ) {
         e.preventDefault();
         onUpdateSettings({ showDualSubtitles: !settings.showDualSubtitles });
       }
@@ -288,6 +333,7 @@ export function VideoWorkspace({
     handlePrevCue,
     handleReplayCue,
     onUpdateSettings,
+    settings.includeBurmese,
     settings.showDualSubtitles,
     sourceLang,
     togglePlay,
@@ -366,6 +412,11 @@ export function VideoWorkspace({
               <span className="shrink-0 rounded bg-[var(--elevated)] px-1.5 py-0.5 text-[11px] font-semibold uppercase text-[#38BDF8]">
                 {sourceLang} · {cefrLevel}+
               </span>
+              {settings.includeBurmese && (
+                <span className="shrink-0 rounded bg-[#FBBF24]/15 px-1.5 py-0.5 text-[11px] font-semibold text-[#FDE68A]">
+                  +MY
+                </span>
+              )}
             </div>
           </div>
         </div>
@@ -469,7 +520,13 @@ export function VideoWorkspace({
               dualTranslation={
                 activeCue && sourceLang !== "en" ? translations[activeCue.id] : undefined
               }
+              burmeseTranslation={
+                activeCue && settings.includeBurmese
+                  ? burmeseTranslations[activeCue.id]
+                  : undefined
+              }
               sourceLang={sourceLang}
+              includeBurmese={settings.includeBurmese}
               currentTimeMs={currentTimeMs}
               durationMs={durationMs}
               isPlaying={isPlaying}
@@ -511,7 +568,13 @@ export function VideoWorkspace({
               dualTranslation={
                 activeCue && sourceLang !== "en" ? translations[activeCue.id] : undefined
               }
+              burmeseTranslation={
+                activeCue && settings.includeBurmese
+                  ? burmeseTranslations[activeCue.id]
+                  : undefined
+              }
               sourceLang={sourceLang}
+              includeBurmese={settings.includeBurmese}
               currentTimeMs={currentTimeMs}
               durationMs={durationMs}
               isPlaying={isPlaying}
@@ -565,7 +628,7 @@ export function VideoWorkspace({
                 </kbd>{" "}
                 Prev/Next line
               </span>
-              {sourceLang !== "en" && (
+              {(sourceLang !== "en" || settings.includeBurmese) && (
                 <span>
                   <kbd className="rounded bg-[var(--elevated)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--text)]">
                     D
@@ -664,7 +727,9 @@ export function VideoWorkspace({
                 activeCueId={activeCue?.id ?? null}
                 vocabByCueId={vocabByCueId}
                 translations={translations}
+                burmeseTranslations={burmeseTranslations}
                 sourceLang={sourceLang}
+                includeBurmese={settings.includeBurmese}
                 onJumpToCue={jumpToCue}
                 onSelectVocab={handleSelectVocab}
               />

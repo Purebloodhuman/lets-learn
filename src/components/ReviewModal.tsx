@@ -27,9 +27,11 @@ type ReviewCard = {
   category: "word" | "idiom";
   cefrLevel: string;
   contextualMeaning: string;
+  burmeseMeaning?: string;
   usageNote?: string;
   exampleTarget: string;
   exampleEnglish?: string;
+  exampleBurmese?: string;
   sourceLang: SourceLanguage;
   isSavedDeck: boolean;
 };
@@ -90,9 +92,11 @@ export function ReviewModal({
             category: item.category,
             cefrLevel: item.cefrLevel,
             contextualMeaning: item.contextualMeaning,
+            burmeseMeaning: item.burmeseMeaning,
             usageNote: item.usageNote,
             exampleTarget: item.exampleSentence.target,
             exampleEnglish: item.exampleSentence.english,
+            exampleBurmese: item.exampleSentence.burmese,
             sourceLang: item.sourceLang,
             isSavedDeck: true,
           }))
@@ -104,9 +108,11 @@ export function ReviewModal({
             category: item.category,
             cefrLevel: item.cefrLevel,
             contextualMeaning: item.contextualMeaning,
+            burmeseMeaning: item.burmeseMeaning,
             usageNote: item.usageNote,
             exampleTarget: item.exampleSentence.target,
             exampleEnglish: item.exampleSentence.english,
+            exampleBurmese: item.exampleSentence.burmese,
             sourceLang: videoSourceLang,
             isSavedDeck: false,
           }));
@@ -129,24 +135,27 @@ export function ReviewModal({
     const distractors = shuffle(
       fullDeck
         .filter((c) => c.id !== currentCard.id && c.contextualMeaning !== currentCard.contextualMeaning)
-        .map((c) => c.contextualMeaning)
+        .map((c) => ({ en: c.contextualMeaning, my: c.burmeseMeaning }))
     ).slice(0, 3);
 
     const fallbackMeanings = [
-      "To postpone a decision until later",
-      "A formal greeting used in written letters",
-      "To speak loudly in a crowded place",
+      { en: "To postpone a decision until later", my: undefined },
+      { en: "A formal greeting used in written letters", my: undefined },
+      { en: "To speak loudly in a crowded place", my: undefined },
     ];
     while (distractors.length < 3) {
       const fb = fallbackMeanings[distractors.length];
-      if (fb && fb !== currentCard.contextualMeaning) {
+      if (fb && fb.en !== currentCard.contextualMeaning) {
         distractors.push(fb);
       } else {
         break;
       }
     }
 
-    return shuffle([currentCard.contextualMeaning, ...distractors]);
+    return shuffle([
+      { en: currentCard.contextualMeaning, my: currentCard.burmeseMeaning },
+      ...distractors,
+    ]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentCard?.id, mode, scope]);
 
@@ -395,12 +404,22 @@ export function ReviewModal({
                           <p className="text-sm font-medium text-[var(--text)]">
                             {currentCard.contextualMeaning}
                           </p>
+                          {currentCard.burmeseMeaning && (
+                            <p className="myanmar-text text-sm text-[#FDE68A]">
+                              {currentCard.burmeseMeaning}
+                            </p>
+                          )}
                           <p className="text-xs text-[var(--muted)]">
                             {currentCard.exampleTarget}
                             {currentCard.exampleEnglish
                               ? ` — ${currentCard.exampleEnglish}`
                               : ""}
                           </p>
+                          {currentCard.exampleBurmese && (
+                            <p className="myanmar-text text-xs text-[#FDE68A]/85">
+                              {currentCard.exampleBurmese}
+                            </p>
+                          )}
                         </div>
                       ) : (
                         <p className="mt-3 text-xs text-[var(--muted)]">
@@ -467,8 +486,8 @@ export function ReviewModal({
 
                   <div className="space-y-2">
                     {quizChoices.map((choice, idx) => {
-                      const isCorrect = choice === currentCard.contextualMeaning;
-                      const isPicked = selectedChoice === choice;
+                      const isCorrect = choice.en === currentCard.contextualMeaning;
+                      const isPicked = selectedChoice === choice.en;
                       let style =
                         "border-[var(--border)] bg-[var(--elevated)]/60 text-[var(--text)] hover:border-[#534377]";
                       if (selectedChoice !== null) {
@@ -489,10 +508,15 @@ export function ReviewModal({
                           key={idx}
                           type="button"
                           disabled={selectedChoice !== null}
-                          onClick={() => handleSelectQuizOption(choice)}
+                          onClick={() => handleSelectQuizOption(choice.en)}
                           className={`w-full rounded-xl border px-4 py-2.5 text-left text-xs leading-snug transition-colors cursor-pointer disabled:cursor-default ${style}`}
                         >
-                          {choice}
+                          <div>{choice.en}</div>
+                          {choice.my && (
+                            <div className="myanmar-text mt-0.5 text-[11px] text-[#FDE68A]">
+                              {choice.my}
+                            </div>
+                          )}
                         </button>
                       );
                     })}

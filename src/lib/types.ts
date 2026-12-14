@@ -141,13 +141,15 @@ export interface SubtitleCue {
 
 export interface CueTranslation {
   cueId: number;
-  englishTranslation: string;
+  englishTranslation?: string;
+  burmeseTranslation?: string;
 }
 
 export interface ExampleSentence {
   target: string;
   reading?: string;
   english?: string;
+  burmese?: string;
 }
 
 export interface VocabEntry {
@@ -161,6 +163,7 @@ export interface VocabEntry {
   category: "word" | "idiom";
   cefrLevel: CefrLevel;
   contextualMeaning: string;
+  burmeseMeaning?: string;
   literalMeaning?: string;
   usageNote?: string;
   exampleSentence: ExampleSentence;
@@ -176,13 +179,22 @@ export interface CachedAnalysis {
   cacheKey: string;
   srtHash: string;
   videoTitle: string;
+  sourceKind?: "local" | "youtube";
+  youtubeVideoId?: string;
+  trackLabel?: string;
+  hasStoredVideo?: boolean;
+  srtText?: string;
+  cues?: SubtitleCue[];
+  lastTimeMs?: number;
   sourceLang: SourceLanguage;
   cefrLevel: CefrLevel;
   modelName: string;
+  includeBurmese?: boolean;
   totalCues: number;
   completedChunkIndices: number[];
   totalChunks: number;
   translations: Record<number, string>;
+  burmeseTranslations?: Record<number, string>;
   vocabulary: VocabEntry[];
   updatedAt: number;
 }
@@ -215,6 +227,7 @@ export interface ChunkState {
 export interface AppSettings {
   apiKey: string;
   modelName: string;
+  includeBurmese: boolean;
   autoPauseOnClick: boolean;
   showDualSubtitles: boolean;
   blurDualSubtitles: boolean;

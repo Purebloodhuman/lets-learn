@@ -5,6 +5,7 @@ const SETTINGS_KEY = "lets_learn_settings_v1";
 export const DEFAULT_SETTINGS: AppSettings = {
   apiKey: "",
   modelName: DEFAULT_GEMINI_MODEL,
+  includeBurmese: false,
   autoPauseOnClick: true,
   showDualSubtitles: true,
   blurDualSubtitles: false,

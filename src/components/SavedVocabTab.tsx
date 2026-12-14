@@ -146,6 +146,11 @@ export function SavedVocabTab({
                     <p className="mt-1 line-clamp-2 text-xs text-[var(--text)]/90">
                       {item.contextualMeaning}
                     </p>
+                    {item.burmeseMeaning && (
+                      <p className="myanmar-text mt-0.5 line-clamp-2 text-xs text-[#FDE68A]">
+                        {item.burmeseMeaning}
+                      </p>
+                    )}
                   </button>
 
                   <div className="flex shrink-0 items-center gap-1">

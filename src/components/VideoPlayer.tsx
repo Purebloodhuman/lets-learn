@@ -22,13 +22,15 @@ import { SubtitleOverlay } from "./SubtitleOverlay";
 const SPEED_OPTIONS = [0.5, 0.75, 1.0, 1.25, 1.5];
 
 interface VideoPlayerProps {
-  videoUrl: string;
+  videoUrl?: string;
   videoRef: React.RefObject<HTMLVideoElement | null>;
   cues: SubtitleCue[];
   activeCue: SubtitleCue | null;
   vocabForActiveCue: VocabEntry[];
   dualTranslation?: string;
+  burmeseTranslation?: string;
   sourceLang: SourceLanguage;
+  includeBurmese: boolean;
   currentTimeMs: number;
   durationMs: number;
   isPlaying: boolean;
@@ -60,7 +62,9 @@ export function VideoPlayer({
   activeCue,
   vocabForActiveCue,
   dualTranslation,
+  burmeseTranslation,
   sourceLang,
+  includeBurmese,
   currentTimeMs,
   durationMs,
   isPlaying,
@@ -129,7 +133,7 @@ export function VideoPlayer({
       >
         <video
           ref={videoRef}
-          src={videoUrl}
+          src={videoUrl || undefined}
           playsInline
           onClick={onTogglePlay}
           className="aspect-video w-full cursor-pointer bg-black object-contain"
@@ -149,7 +153,9 @@ export function VideoPlayer({
             cue={activeCue}
             vocabForCue={vocabForActiveCue}
             dualTranslation={dualTranslation}
+            burmeseTranslation={burmeseTranslation}
             sourceLang={sourceLang}
+            includeBurmese={includeBurmese}
             showDualSubtitles={showDualSubtitles}
             blurDualSubtitles={blurDualSubtitles}
             fontSize={subtitleFontSize}
@@ -260,13 +266,13 @@ export function VideoPlayer({
               Auto-pause
             </button>
 
-            {/* Dual subtitle controls: strictly hidden for English videos */}
-            {sourceLang !== "en" && (
+            {/* Dual subtitle controls: shown for zh/ja or whenever Burmese is enabled */}
+            {(sourceLang !== "en" || includeBurmese) && (
               <>
                 <button
                   type="button"
                   onClick={onToggleDualSubtitles}
-                  title="Toggle English dual subtitle (D)"
+                  title="Toggle dual subtitle (D)"
                   className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2.5 text-xs font-medium transition-colors cursor-pointer ${
                     showDualSubtitles
                       ? "border-[#38BDF8]/60 bg-[#38BDF8]/15 text-[#E0F2FE]"
