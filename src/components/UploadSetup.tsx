@@ -2,6 +2,7 @@
 
 import React, { useRef, useState } from "react";
 import {
+  AlertCircle,
   BookOpen,
   CheckCircle2,
   Clock,
@@ -10,10 +11,11 @@ import {
   GraduationCap,
   KeyRound,
   Play,
+  Puzzle,
   Sparkles,
   Trash2,
   Upload,
-  AlertCircle,
+  Youtube,
 } from "lucide-react";
 import {
   CEFR_OPTIONS,
@@ -25,18 +27,26 @@ import {
   type SubtitleCue,
 } from "@/lib/types";
 import { detectLanguageFromCues, parseSrt } from "@/lib/srt";
+import {
+  extractYouTubeVideoId,
+  serializeCuesForHash,
+  type ExtensionYouTubePayload,
+} from "@/lib/youtube";
+import type { MediaSource } from "./VideoWorkspace";
 
 interface UploadSetupProps {
   apiKeySet: boolean;
   modelName: string;
+  extensionConnected: boolean;
+  pendingYouTubeImport: ExtensionYouTubePayload | null;
   recentAnalyses: CachedAnalysis[];
   savedVocabCount: number;
   onOpenSettings: () => void;
   onOpenReview: () => void;
   onDeleteCache: (cacheKey: string) => void;
+  onClearPendingImport: () => void;
   onStartSession: (params: {
-    videoFile: File;
-    srtFile: File;
+    mediaSource: MediaSource;
     srtText: string;
     cues: SubtitleCue[];
     sourceLang: SourceLanguage;
@@ -47,24 +57,51 @@ interface UploadSetupProps {
 export function UploadSetup({
   apiKeySet,
   modelName,
+  extensionConnected,
+  pendingYouTubeImport,
   recentAnalyses,
   savedVocabCount,
   onOpenSettings,
   onOpenReview,
   onDeleteCache,
+  onClearPendingImport,
   onStartSession,
 }: UploadSetupProps) {
+  const [sourceMode, setSourceMode] = useState<"local" | "youtube">(
+    pendingYouTubeImport ? "youtube" : "youtube"
+  );
   const [videoFile, setVideoFile] = useState<File | null>(null);
   const [srtFile, setSrtFile] = useState<File | null>(null);
   const [srtText, setSrtText] = useState<string>("");
   const [cues, setCues] = useState<SubtitleCue[]>([]);
-  const [sourceLang, setSourceLang] = useState<SourceLanguage>("ja");
+  const [ytUrlInput, setYtUrlInput] = useState<string>(
+    pendingYouTubeImport
+      ? `https://www.youtube.com/watch?v=${pendingYouTubeImport.videoId}`
+      : ""
+  );
+  const [sourceLang, setSourceLang] = useState<SourceLanguage>(
+    pendingYouTubeImport?.sourceLang ?? "ja"
+  );
   const [detectedLang, setDetectedLang] = useState<SourceLanguage | null>(null);
-  const [cefrLevel, setCefrLevel] = useState<CefrLevel>("B1");
+  const [cefrLevel, setCefrLevel] = useState<CefrLevel>(
+    pendingYouTubeImport?.cefrLevel ?? "B1"
+  );
   const [error, setError] = useState<string | null>(null);
 
   const videoInputRef = useRef<HTMLInputElement>(null);
   const srtInputRef = useRef<HTMLInputElement>(null);
+
+  // Sync if extension delivers a pending import while on this screen
+  React.useEffect(() => {
+    if (!pendingYouTubeImport) return;
+    setSourceMode("youtube");
+    setYtUrlInput(`https://www.youtube.com/watch?v=${pendingYouTubeImport.videoId}`);
+    setSourceLang(pendingYouTubeImport.sourceLang);
+    if (pendingYouTubeImport.cefrLevel) {
+      setCefrLevel(pendingYouTubeImport.cefrLevel);
+    }
+    setError(null);
+  }, [pendingYouTubeImport]);
 
   async function handleSrtFile(file: File) {
     setError(null);
@@ -88,6 +125,7 @@ export function UploadSetup({
 
   function handleVideoFile(file: File) {
     setError(null);
+    setSourceMode("local");
     setVideoFile(file);
   }
 
@@ -108,6 +146,66 @@ export function UploadSetup({
   }
 
   function handleLaunch() {
+    setError(null);
+
+    if (sourceMode === "youtube") {
+      // Case 1: Extension imported captions directly
+      if (pendingYouTubeImport && pendingYouTubeImport.cues.length > 0) {
+        if (!apiKeySet) {
+          onOpenSettings();
+          return;
+        }
+        onStartSession({
+          mediaSource: {
+            kind: "youtube",
+            videoId: pendingYouTubeImport.videoId,
+            title: pendingYouTubeImport.title,
+            trackLabel: pendingYouTubeImport.trackLabel,
+          },
+          srtText: serializeCuesForHash(
+            pendingYouTubeImport.videoId,
+            pendingYouTubeImport.cues
+          ),
+          cues: pendingYouTubeImport.cues,
+          sourceLang,
+          cefrLevel,
+        });
+        return;
+      }
+
+      // Case 2: Manual YouTube URL + local .srt fallback
+      const videoId = extractYouTubeVideoId(ytUrlInput);
+      if (!videoId) {
+        setError(
+          "Use the Chrome/Edge Companion Extension on any YouTube video, or paste a valid YouTube URL + attach a local .srt file below."
+        );
+        return;
+      }
+      if (cues.length === 0) {
+        setError(
+          "Attach a .srt subtitle file for this YouTube URL, or click 'Open in Let's Learn' in the Chrome/Edge Companion Extension while watching on YouTube to auto-grab captions."
+        );
+        return;
+      }
+      if (!apiKeySet) {
+        onOpenSettings();
+        return;
+      }
+      onStartSession({
+        mediaSource: {
+          kind: "youtube",
+          videoId,
+          title: srtFile ? srtFile.name.replace(/\.[^.]+$/, "") : `YouTube (${videoId})`,
+        },
+        srtText: srtText || serializeCuesForHash(videoId, cues),
+        cues,
+        sourceLang,
+        cefrLevel,
+      });
+      return;
+    }
+
+    // Local Video + SRT Mode
     if (!videoFile || !srtFile || cues.length === 0) {
       setError("Please select both a video file and a valid .srt subtitle file.");
       return;
@@ -117,8 +215,7 @@ export function UploadSetup({
       return;
     }
     onStartSession({
-      videoFile,
-      srtFile,
+      mediaSource: { kind: "local", videoFile },
       srtText,
       cues,
       sourceLang,
@@ -148,7 +245,7 @@ export function UploadSetup({
           </div>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
           {savedVocabCount > 0 && (
             <button
               type="button"
@@ -176,101 +273,235 @@ export function UploadSetup({
 
       {/* Main Setup Card */}
       <div className="rounded-2xl border border-[var(--border)] bg-[var(--card)] p-6 shadow-2xl shadow-black/40">
-        <div className="mb-5 flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 className="text-base font-semibold text-[var(--text)]">
-              Load Video &amp; Subtitles
-            </h2>
-            <p className="text-xs text-[var(--muted)]">
-              Video plays 100% locally in your browser — only the .srt text is analyzed by Gemini.
-            </p>
+        {/* Source Mode Switcher */}
+        <div className="mb-6 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] pb-4">
+          <div className="inline-flex rounded-xl border border-[var(--border)] bg-[var(--bg)] p-1 text-xs font-semibold">
+            <button
+              type="button"
+              onClick={() => {
+                setSourceMode("youtube");
+                setError(null);
+              }}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 transition-colors cursor-pointer ${
+                sourceMode === "youtube"
+                  ? "bg-[var(--primary)] text-white"
+                  : "text-[var(--muted)] hover:text-[var(--text)]"
+              }`}
+            >
+              <Youtube className="h-4 w-4" />
+              YouTube Video
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSourceMode("local");
+                setError(null);
+              }}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 transition-colors cursor-pointer ${
+                sourceMode === "local"
+                  ? "bg-[var(--primary)] text-white"
+                  : "text-[var(--muted)] hover:text-[var(--text)]"
+              }`}
+            >
+              <Film className="h-4 w-4" />
+              Local Video + SRT
+            </button>
           </div>
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--elevated)] px-3 py-1 text-xs text-[var(--muted)]">
-            <Upload className="h-3.5 w-3.5 text-[#38BDF8]" />
-            Drop both files anywhere here
-          </span>
+
+          {sourceMode === "youtube" ? (
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium ${
+                extensionConnected
+                  ? "border-[#4ADE80]/40 bg-[#4ADE80]/10 text-[#4ADE80]"
+                  : "border-[var(--border)] bg-[var(--elevated)] text-[var(--muted)]"
+              }`}
+            >
+              <Puzzle className="h-3.5 w-3.5" />
+              {extensionConnected
+                ? "Companion Extension Connected"
+                : "Extension Not Detected (Load extension/ unpacked)"}
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--elevated)] px-3 py-1 text-xs text-[var(--muted)]">
+              <Upload className="h-3.5 w-3.5 text-[#38BDF8]" />
+              Drop both files anywhere here
+            </span>
+          )}
         </div>
 
-        {/* File Pickers */}
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          {/* Video Picker */}
-          <button
-            type="button"
-            onClick={() => videoInputRef.current?.click()}
-            className={`group flex flex-col items-center justify-center rounded-xl border-2 border-dashed p-6 text-center transition-colors cursor-pointer ${
-              videoFile
-                ? "border-[#4ADE80]/50 bg-[#4ADE80]/5"
-                : "border-[var(--border)] bg-[var(--elevated)]/60 hover:border-[#FB7185]/70 hover:bg-[var(--elevated)]"
-            }`}
-          >
-            <input
-              ref={videoInputRef}
-              type="file"
-              accept="video/*,.mp4,.webm,.mkv,.mov,.m4v"
-              className="hidden"
-              onChange={(e) => {
-                const f = e.target.files?.[0];
-                if (f) handleVideoFile(f);
-              }}
-            />
-            <div
-              className={`mb-2.5 flex h-11 w-11 items-center justify-center rounded-xl ${
+        {/* YOUTUBE SOURCE MODE */}
+        {sourceMode === "youtube" ? (
+          <div className="space-y-4">
+            {pendingYouTubeImport ? (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#4ADE80]/50 bg-[#4ADE80]/10 p-4">
+                <div className="flex items-start gap-3 min-w-0">
+                  <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-[#4ADE80]" />
+                  <div className="min-w-0">
+                    <div className="truncate text-sm font-semibold text-[var(--text)]">
+                      {pendingYouTubeImport.title}
+                    </div>
+                    <div className="mt-0.5 text-xs text-[#C9C1DC]">
+                      Imported via Companion Extension ·{" "}
+                      <strong>{pendingYouTubeImport.cues.length}</strong> subtitle lines
+                      {pendingYouTubeImport.trackLabel
+                        ? ` (${pendingYouTubeImport.trackLabel})`
+                        : ""}
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={onClearPendingImport}
+                  className="rounded-lg border border-[var(--border)] bg-[var(--card)] px-2.5 py-1 text-xs text-[var(--muted)] hover:text-[var(--text)] cursor-pointer"
+                >
+                  Clear
+                </button>
+              </div>
+            ) : (
+              <div className="rounded-xl border border-[var(--border)] bg-[var(--elevated)]/60 p-4">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="space-y-1.5">
+                    <div className="flex items-center gap-2 text-sm font-semibold text-[var(--text)]">
+                      <Puzzle className="h-4 w-4 text-[#FB7185]" />
+                      One-Click YouTube Import (Zero Rate-Limit Blocks)
+                    </div>
+                    <p className="text-xs leading-relaxed text-[var(--muted)]">
+                      Install the bundled <code className="text-[#E0F2FE]">extension/</code> folder in Chrome or Edge (
+                      <code className="text-[#E0F2FE]">chrome://extensions</code> → Developer mode →{" "}
+                      <strong>Load unpacked</strong>), then open any YouTube video and click{" "}
+                      <strong className="text-[#FFE4E6]">Learn in Let&apos;s Learn</strong>. Captions are grabbed directly from your browser session and sent straight here!
+                    </p>
+                  </div>
+                </div>
+
+                {/* Manual YouTube URL + SRT Fallback */}
+                <div className="mt-4 grid grid-cols-1 gap-3 border-t border-[var(--border)] pt-4 sm:grid-cols-12">
+                  <div className="sm:col-span-7">
+                    <label
+                      htmlFor="yt-url-input"
+                      className="mb-1 block text-xs font-medium text-[var(--muted)]"
+                    >
+                      Or paste a YouTube URL (with local .srt fallback)
+                    </label>
+                    <input
+                      id="yt-url-input"
+                      type="text"
+                      value={ytUrlInput}
+                      onChange={(e) => {
+                        setYtUrlInput(e.target.value);
+                        setError(null);
+                      }}
+                      placeholder="https://www.youtube.com/watch?v=..."
+                      className="w-full rounded-xl border border-[var(--border)] bg-[var(--card)] px-3.5 py-2.5 text-xs text-[var(--text)] placeholder:text-[var(--muted)]/60 focus:border-[var(--primary)] focus:outline-none"
+                    />
+                  </div>
+                  <div className="sm:col-span-5">
+                    <label className="mb-1 block text-xs font-medium text-[var(--muted)]">
+                      Optional Local .SRT (for videos without YT captions)
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => srtInputRef.current?.click()}
+                      className={`flex w-full items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-xs font-medium transition-colors cursor-pointer ${
+                        srtFile
+                          ? "border-[#38BDF8]/60 bg-[#38BDF8]/10 text-[#E0F2FE]"
+                          : "border-[var(--border)] bg-[var(--card)] text-[var(--muted)] hover:text-[var(--text)]"
+                      }`}
+                    >
+                      <FileText className="h-3.5 w-3.5 text-[#38BDF8]" />
+                      <span className="truncate">
+                        {srtFile ? `${srtFile.name} (${cues.length} lines)` : "Attach .srt file"}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        ) : (
+          /* LOCAL VIDEO + SRT MODE */
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            {/* Video Picker */}
+            <button
+              type="button"
+              onClick={() => videoInputRef.current?.click()}
+              className={`group flex flex-col items-center justify-center rounded-xl border-2 border-dashed p-6 text-center transition-colors cursor-pointer ${
                 videoFile
-                  ? "bg-[#4ADE80]/15 text-[#4ADE80]"
-                  : "bg-[var(--card)] text-[#FB7185]"
+                  ? "border-[#4ADE80]/50 bg-[#4ADE80]/5"
+                  : "border-[var(--border)] bg-[var(--elevated)]/60 hover:border-[#FB7185]/70 hover:bg-[var(--elevated)]"
               }`}
             >
-              {videoFile ? <CheckCircle2 className="h-6 w-6" /> : <Film className="h-6 w-6" />}
-            </div>
-            <div className="text-sm font-semibold text-[var(--text)]">
-              {videoFile ? videoFile.name : "Select Video File"}
-            </div>
-            <div className="mt-1 text-xs text-[var(--muted)]">
-              {videoFile
-                ? `${(videoFile.size / (1024 * 1024)).toFixed(1)} MB · Ready locally`
-                : "MP4, WebM, MOV, or MKV"}
-            </div>
-          </button>
+              <div
+                className={`mb-2.5 flex h-11 w-11 items-center justify-center rounded-xl ${
+                  videoFile
+                    ? "bg-[#4ADE80]/15 text-[#4ADE80]"
+                    : "bg-[var(--card)] text-[#FB7185]"
+                }`}
+              >
+                {videoFile ? <CheckCircle2 className="h-6 w-6" /> : <Film className="h-6 w-6" />}
+              </div>
+              <div className="text-sm font-semibold text-[var(--text)]">
+                {videoFile ? videoFile.name : "Select Video File"}
+              </div>
+              <div className="mt-1 text-xs text-[var(--muted)]">
+                {videoFile
+                  ? `${(videoFile.size / (1024 * 1024)).toFixed(1)} MB · Ready locally`
+                  : "MP4, WebM, MOV, or MKV"}
+              </div>
+            </button>
 
-          {/* SRT Picker */}
-          <button
-            type="button"
-            onClick={() => srtInputRef.current?.click()}
-            className={`group flex flex-col items-center justify-center rounded-xl border-2 border-dashed p-6 text-center transition-colors cursor-pointer ${
-              srtFile
-                ? "border-[#38BDF8]/60 bg-[#38BDF8]/5"
-                : "border-[var(--border)] bg-[var(--elevated)]/60 hover:border-[#38BDF8]/70 hover:bg-[var(--elevated)]"
-            }`}
-          >
-            <input
-              ref={srtInputRef}
-              type="file"
-              accept=".srt,text/plain"
-              className="hidden"
-              onChange={(e) => {
-                const f = e.target.files?.[0];
-                if (f) void handleSrtFile(f);
-              }}
-            />
-            <div
-              className={`mb-2.5 flex h-11 w-11 items-center justify-center rounded-xl ${
+            {/* SRT Picker */}
+            <button
+              type="button"
+              onClick={() => srtInputRef.current?.click()}
+              className={`group flex flex-col items-center justify-center rounded-xl border-2 border-dashed p-6 text-center transition-colors cursor-pointer ${
                 srtFile
-                  ? "bg-[#38BDF8]/15 text-[#38BDF8]"
-                  : "bg-[var(--card)] text-[#38BDF8]"
+                  ? "border-[#38BDF8]/60 bg-[#38BDF8]/5"
+                  : "border-[var(--border)] bg-[var(--elevated)]/60 hover:border-[#38BDF8]/70 hover:bg-[var(--elevated)]"
               }`}
             >
-              {srtFile ? <CheckCircle2 className="h-6 w-6" /> : <FileText className="h-6 w-6" />}
-            </div>
-            <div className="text-sm font-semibold text-[var(--text)]">
-              {srtFile ? srtFile.name : "Select .SRT Subtitle"}
-            </div>
-            <div className="mt-1 text-xs text-[var(--muted)]">
-              {srtFile
-                ? `${cues.length} subtitle lines parsed`
-                : "Standard UTF-8 .srt file"}
-            </div>
-          </button>
-        </div>
+              <div
+                className={`mb-2.5 flex h-11 w-11 items-center justify-center rounded-xl ${
+                  srtFile
+                    ? "bg-[#38BDF8]/15 text-[#38BDF8]"
+                    : "bg-[var(--card)] text-[#38BDF8]"
+                }`}
+              >
+                {srtFile ? <CheckCircle2 className="h-6 w-6" /> : <FileText className="h-6 w-6" />}
+              </div>
+              <div className="text-sm font-semibold text-[var(--text)]">
+                {srtFile ? srtFile.name : "Select .SRT Subtitle"}
+              </div>
+              <div className="mt-1 text-xs text-[var(--muted)]">
+                {srtFile
+                  ? `${cues.length} subtitle lines parsed`
+                  : "Standard UTF-8 .srt file"}
+              </div>
+            </button>
+          </div>
+        )}
+
+        {/* Hidden Shared File Inputs */}
+        <input
+          ref={videoInputRef}
+          type="file"
+          accept="video/*,.mp4,.webm,.mkv,.mov,.m4v"
+          className="hidden"
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            if (f) handleVideoFile(f);
+          }}
+        />
+        <input
+          ref={srtInputRef}
+          type="file"
+          accept=".srt,text/plain"
+          className="hidden"
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            if (f) void handleSrtFile(f);
+          }}
+        />
 
         {/* Language & Difficulty Controls */}
         <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-12">
@@ -416,7 +647,7 @@ export function UploadSetup({
                   <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-[var(--muted)]">
                     <span className="uppercase">{item.sourceLang}</span>
                     <span>·</span>
-                    <span>{item.cefrLevel}</span>
+                    <span>{item.cefrLevel}+</span>
                     <span>·</span>
                     <span>{item.vocabulary.length} terms</span>
                     <span>·</span>
@@ -436,7 +667,7 @@ export function UploadSetup({
           </div>
           <p className="mt-2 flex items-center gap-1.5 text-xs text-[var(--muted)]">
             <BookOpen className="h-3.5 w-3.5" />
-            Re-selecting the same .srt file with the same settings loads instantly from IndexedDB with zero API calls.
+            Re-opening the same YouTube video or .srt file with the same settings loads instantly from IndexedDB with zero API calls.
           </p>
         </section>
       )}

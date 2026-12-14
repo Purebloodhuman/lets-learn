@@ -21,6 +21,7 @@ export async function POST(request: NextRequest) {
       sourceLang?: SourceLanguage;
       cefrLevel?: CefrLevel;
       modelName?: string;
+      knownLemmas?: string[];
     };
 
     if (!Array.isArray(body.cues) || body.cues.length === 0) {
@@ -44,12 +45,19 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const knownLemmas = Array.isArray(body.knownLemmas)
+      ? body.knownLemmas
+          .filter((v): v is string => typeof v === "string")
+          .slice(0, 250)
+      : undefined;
+
     const result = await analyzeSubtitleChunk({
       apiKey,
       modelName: body.modelName,
       cues: body.cues.slice(0, 80),
       sourceLang: body.sourceLang,
       cefrLevel: body.cefrLevel,
+      knownLemmas,
     });
 
     return NextResponse.json(result);

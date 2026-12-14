@@ -20,6 +20,17 @@ export function getCefrLevelsAtOrAbove(minLevel: CefrLevel): CefrLevel[] {
   return idx >= 0 ? [...CEFR_ORDER.slice(idx)] : [...CEFR_ORDER];
 }
 
+/**
+ * Canonical normalized key for deduplicating words/phrases across chunks & sessions.
+ */
+export function normalizeLemmaKey(lemma: string): string {
+  return lemma
+    .normalize("NFKC")
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, " ");
+}
+
 export const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
 
 export const PRESET_GEMINI_MODELS = [
@@ -143,6 +154,7 @@ export interface VocabEntry {
   id: string;
   cueIds: number[];
   surfaceForm: string;
+  surfaceForms?: string[];
   lemma: string;
   reading: string;
   partOfSpeech: string;

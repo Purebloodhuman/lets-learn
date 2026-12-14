@@ -21,17 +21,25 @@ function findHighlightSpans(
 ): Array<{ start: number; end: number; vocab: VocabEntry }> {
   if (!text || vocabList.length === 0) return [];
 
-  // Sort by surfaceForm length descending so multi-word phrases win over sub-words
-  const sorted = [...vocabList]
-    .filter((v) => v.surfaceForm && v.surfaceForm.trim().length > 0)
-    .sort((a, b) => b.surfaceForm.length - a.surfaceForm.length);
+  // Collect all candidate surface forms (supporting merged inflections) sorted longest-first
+  const candidates: Array<{ needle: string; vocab: VocabEntry }> = [];
+  for (const vocab of vocabList) {
+    const forms =
+      vocab.surfaceForms && vocab.surfaceForms.length > 0
+        ? vocab.surfaceForms
+        : [vocab.surfaceForm];
+    for (const raw of forms) {
+      const needle = raw?.trim();
+      if (needle) candidates.push({ needle, vocab });
+    }
+  }
+  candidates.sort((a, b) => b.needle.length - a.needle.length);
 
   const occupied = new Array<boolean>(text.length).fill(false);
   const spans: Array<{ start: number; end: number; vocab: VocabEntry }> = [];
   const lowerText = text.toLowerCase();
 
-  for (const vocab of sorted) {
-    const needle = vocab.surfaceForm.trim();
+  for (const { needle, vocab } of candidates) {
     const searchNeedle = lang === "en" ? needle.toLowerCase() : needle;
     const haystack = lang === "en" ? lowerText : text;
 

@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Let's Learn — YouTube Companion</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      width: 340px;
+      background: #100D16;
+      color: #F8F7FC;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif;
+      font-size: 13px;
+      padding: 14px;
+    }
+    .header {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid #342A4A;
+      margin-bottom: 12px;
+    }
+    .logo {
+      width: 30px;
+      height: 30px;
+      border-radius: 9px;
+      background: #E11D48;
+      color: #fff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 800;
+      font-size: 15px;
+      flex-shrink: 0;
+    }
+    .title { font-size: 14px; font-weight: 700; }
+    .sub { font-size: 11px; color: #A59BBF; margin-top: 1px; }
+    .card {
+      background: #1A1525;
+      border: 1px solid #342A4A;
+      border-radius: 12px;
+      padding: 12px;
+      margin-bottom: 10px;
+    }
+    .video-title {
+      font-weight: 600;
+      font-size: 13px;
+      line-height: 1.35;
+      margin-bottom: 10px;
+      color: #F8F7FC;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+    label {
+      display: block;
+      font-size: 11px;
+      font-weight: 600;
+      color: #A59BBF;
+      margin-bottom: 5px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    select, input {
+      width: 100%;
+      background: #251E35;
+      color: #F8F7FC;
+      border: 1px solid #342A4A;
+      border-radius: 9px;
+      padding: 8px 10px;
+      font-size: 12px;
+      outline: none;
+    }
+    select:focus, input:focus { border-color: #E11D48; }
+    .cefr-grid {
+      display: grid;
+      grid-template-columns: repeat(6, 1fr);
+      gap: 5px;
+      margin-top: 4px;
+    }
+    .cefr-btn {
+      background: #251E35;
+      color: #A59BBF;
+      border: 1px solid #342A4A;
+      border-radius: 8px;
+      padding: 6px 0;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .cefr-btn.active {
+      background: rgba(56, 189, 248, 0.2);
+      border-color: #38BDF8;
+      color: #E0F2FE;
+    }
+    .cta {
+      width: 100%;
+      background: #E11D48;
+      color: #fff;
+      border: none;
+      border-radius: 10px;
+      padding: 10px 14px;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+      margin-top: 10px;
+    }
+    .cta:hover { background: #BE123C; }
+    .cta:disabled { opacity: 0.5; cursor: not-allowed; }
+    .status {
+      font-size: 12px;
+      line-height: 1.4;
+      padding: 9px 10px;
+      border-radius: 9px;
+      margin-bottom: 10px;
+    }
+    .status.info { background: rgba(56, 189, 248, 0.12); color: #E0F2FE; border: 1px solid rgba(56, 189, 248, 0.35); }
+    .status.error { background: rgba(251, 113, 133, 0.14); color: #FFE4E6; border: 1px solid rgba(251, 113, 133, 0.4); }
+    .status.ok { background: rgba(74, 222, 128, 0.14); color: #4ADE80; border: 1px solid rgba(74, 222, 128, 0.35); }
+    .row { margin-bottom: 10px; }
+    .row:last-child { margin-bottom: 0; }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div class="logo">L</div>
+    <div>
+      <div class="title">Let's Learn Companion</div>
+      <div class="sub">Grab YouTube captions from your browser</div>
+    </div>
+  </div>
+
+  <div id="status-box" class="status info">Checking active YouTube tab...</div>
+
+  <div id="video-card" class="card hidden">
+    <div id="video-title" class="video-title"></div>
+
+    <div class="row">
+      <label for="track-select">Caption Track (EN / ZH / JA)</label>
+      <select id="track-select"></select>
+    </div>
+
+    <div class="row">
+      <label>Minimum CEFR Level (Strict +)</label>
+      <div id="cefr-grid" class="cefr-grid"></div>
+    </div>
+
+    <button id="launch-btn" type="button" class="cta">Open in Let's Learn</button>
+  </div>
+
+  <div class="card">
+    <label for="app-url-input">Let's Learn App URL</label>
+    <input id="app-url-input" type="text" placeholder="http://localhost:3005" />
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>

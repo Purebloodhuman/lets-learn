@@ -15,6 +15,11 @@ import {
 } from "../retry";
 import { tokenizeSubtitleLine } from "../tokenizer";
 import { normalizeVocabList } from "../gemini";
+import {
+  extractYouTubeVideoId,
+  mapYouTubeLangCode,
+  parseYouTubeJson3,
+} from "../youtube";
 import { getCefrLevelsAtOrAbove, isAtOrAboveCefr, type VocabEntry } from "../types";
 
 test("parseSrt handles BOM, CRLF, multi-line cues, and HTML tags", () => {
@@ -205,14 +210,102 @@ test("strict inclusive-and-above CEFR filtering keeps >= selected level only", (
     },
   ];
 
-  const filtered = normalizeVocabList(raw, new Set([1]), "B2", "B2");
+  const filtered = normalizeVocabList(raw, new Set([1]), "B2", {
+    sourceLang: "en",
+    minCefr: "B2",
+  });
   assert.deepEqual(
     filtered.map((v) => v.lemma),
     ["cut corners", "ubiquitous"]
   );
 
   // Without minCefr (on-demand user click lookup), lower-level words are still returned
-  const onDemand = normalizeVocabList([raw[0]], new Set([1]), "B2");
+  const onDemand = normalizeVocabList([raw[0]], new Set([1]), "B2", {
+    sourceLang: "en",
+  });
   assert.equal(onDemand.length, 1);
   assert.equal(onDemand[0].lemma, "happy");
+});
+
+test("duplicate word filter merges same-chunk duplicates & excludes cross-chunk known lemmas", () => {
+  const raw = [
+    {
+      cueIds: [1],
+      surfaceForm: "cut corners",
+      lemma: "Cut Corners",
+      reading: "/kʌt ˈkɔːrnərz/",
+      partOfSpeech: "idiom",
+      category: "idiom",
+      cefrLevel: "B2",
+      contextualMeaning: "Take shortcuts sacrificing quality",
+      exampleSentence: { target: "Don't cut corners." },
+    },
+    {
+      cueIds: [4],
+      surfaceForm: "cutting corners",
+      lemma: "cut corners",
+      reading: "/kʌt ˈkɔːrnərz/",
+      partOfSpeech: "idiom",
+      category: "idiom",
+      cefrLevel: "B2",
+      contextualMeaning: "Duplicate entry from later cue",
+      exampleSentence: { target: "Stop cutting corners." },
+    },
+    {
+      cueIds: [5],
+      surfaceForm: "ambitious",
+      lemma: "ambitious",
+      reading: "/æmˈbɪʃəs/",
+      partOfSpeech: "adjective",
+      category: "word",
+      cefrLevel: "B2",
+      contextualMeaning: "Requiring strong effort",
+      exampleSentence: { target: "An ambitious plan." },
+    },
+  ];
+
+  const deduped = normalizeVocabList(raw, new Set([1, 4, 5]), "B2", {
+    sourceLang: "en",
+    minCefr: "B2",
+    excludeLemmas: ["AMBITIOUS"],
+  });
+
+  // "ambitious" excluded because it was already analyzed in an earlier chunk;
+  // two "cut corners" occurrences merged into ONE entry with both cueIds and both surfaceForms!
+  assert.equal(deduped.length, 1);
+  assert.deepEqual(deduped[0].cueIds, [1, 4]);
+  assert.deepEqual(deduped[0].surfaceForms, ["cut corners", "cutting corners"]);
+
+  // Tokenizer highlights the merged inflection "cutting corners" cleanly
+  const tokens = tokenizeSubtitleLine("Stop cutting corners right now.", deduped, "en");
+  assert.equal(tokens.filter((t) => t.vocab).length, 1);
+  assert.equal(tokens.filter((t) => t.vocab)[0].text, "cutting corners");
+});
+
+test("YouTube URL extraction, language mapping, and json3 caption parsing", () => {
+  assert.equal(
+    extractYouTubeVideoId("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42s"),
+    "dQw4w9WgXcQ"
+  );
+  assert.equal(extractYouTubeVideoId("https://youtu.be/dQw4w9WgXcQ"), "dQw4w9WgXcQ");
+  assert.equal(
+    extractYouTubeVideoId("https://youtube.com/shorts/dQw4w9WgXcQ"),
+    "dQw4w9WgXcQ"
+  );
+  assert.equal(extractYouTubeVideoId("not-a-url"), null);
+
+  assert.equal(mapYouTubeLangCode("en-US"), "en");
+  assert.equal(mapYouTubeLangCode("zh-Hans"), "zh");
+  assert.equal(mapYouTubeLangCode("ja"), "ja");
+  assert.equal(mapYouTubeLangCode("fr"), null);
+
+  const cues = parseYouTubeJson3({
+    events: [
+      { tStartMs: 1000, dDurationMs: 4000, segs: [{ utf8: "細かいミスは" }, { utf8: "気にしないで" }] },
+      { tStartMs: 3500, dDurationMs: 2500, segs: [{ utf8: "一歩ずつ進もう" }] },
+    ],
+  });
+  assert.equal(cues.length, 2);
+  assert.equal(cues[0].text, "細かいミスは気にしないで");
+  assert.ok(cues[0].endMs <= cues[1].startMs);
 });

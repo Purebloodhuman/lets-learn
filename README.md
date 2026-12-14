@@ -3,6 +3,7 @@
 Learn **English, Chinese, and Japanese** through your own local videos and `.srt` subtitles, powered by your own **Gemini API key (BYOK)** and styled in the **Sakura Cinema** dark theme.
 
 ## Features
+- **YouTube Companion Extension (Chrome/Edge):** Load the bundled `extension/` folder unpacked to grab YouTube captions directly from your browser session (zero server scraping / zero datacenter IP blocks) and play via the official YouTube IFrame Player with interactive subtitles.
 - **Local Zero-Upload Playback:** Load `.mp4`, `.webm`, `.mov`, or `.mkv` files locally in the browser with custom interactive subtitle overlays.
 - **CEFR-Calibrated Gemini Analysis (`A1`–`C2`):** Highlights vocabulary words (`#38BDF8` sky) and idioms / phrasal verbs (`#FB7185` rose) with contextual English meanings, readings (`IPA`, `Pinyin`, `Furigana + Romaji`), usage notes, and example sentences.
 - **Selectable Gemini Model:** Defaults to `gemini-3.5-flash-lite` with preset switching and custom model ID support.

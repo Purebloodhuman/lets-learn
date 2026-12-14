@@ -12,7 +12,12 @@ import {
   XCircle,
 } from "lucide-react";
 import { isTtsSupported, speakText } from "@/lib/tts";
-import type { SavedVocabItem, SourceLanguage, VocabEntry } from "@/lib/types";
+import {
+  normalizeLemmaKey,
+  type SavedVocabItem,
+  type SourceLanguage,
+  type VocabEntry,
+} from "@/lib/types";
 
 type ReviewCard = {
   id: string;
@@ -75,36 +80,44 @@ export function ReviewModal({
   const ttsAvailable = isTtsSupported();
 
   const fullDeck: ReviewCard[] = useMemo(() => {
-    if (scope === "saved") {
-      return savedItems.map((item) => ({
-        id: item.id,
-        lemma: item.lemma,
-        reading: item.reading,
-        partOfSpeech: item.partOfSpeech,
-        category: item.category,
-        cefrLevel: item.cefrLevel,
-        contextualMeaning: item.contextualMeaning,
-        usageNote: item.usageNote,
-        exampleTarget: item.exampleSentence.target,
-        exampleEnglish: item.exampleSentence.english,
-        sourceLang: item.sourceLang,
-        isSavedDeck: true,
-      }));
-    }
-    return videoVocab.map((item) => ({
-      id: item.id,
-      lemma: item.lemma,
-      reading: item.reading,
-      partOfSpeech: item.partOfSpeech,
-      category: item.category,
-      cefrLevel: item.cefrLevel,
-      contextualMeaning: item.contextualMeaning,
-      usageNote: item.usageNote,
-      exampleTarget: item.exampleSentence.target,
-      exampleEnglish: item.exampleSentence.english,
-      sourceLang: videoSourceLang,
-      isSavedDeck: false,
-    }));
+    const rawCards: ReviewCard[] =
+      scope === "saved"
+        ? savedItems.map((item) => ({
+            id: item.id,
+            lemma: item.lemma,
+            reading: item.reading,
+            partOfSpeech: item.partOfSpeech,
+            category: item.category,
+            cefrLevel: item.cefrLevel,
+            contextualMeaning: item.contextualMeaning,
+            usageNote: item.usageNote,
+            exampleTarget: item.exampleSentence.target,
+            exampleEnglish: item.exampleSentence.english,
+            sourceLang: item.sourceLang,
+            isSavedDeck: true,
+          }))
+        : videoVocab.map((item) => ({
+            id: item.id,
+            lemma: item.lemma,
+            reading: item.reading,
+            partOfSpeech: item.partOfSpeech,
+            category: item.category,
+            cefrLevel: item.cefrLevel,
+            contextualMeaning: item.contextualMeaning,
+            usageNote: item.usageNote,
+            exampleTarget: item.exampleSentence.target,
+            exampleEnglish: item.exampleSentence.english,
+            sourceLang: videoSourceLang,
+            isSavedDeck: false,
+          }));
+
+    const seen = new Set<string>();
+    return rawCards.filter((card) => {
+      const key = `${card.sourceLang}::${normalizeLemmaKey(card.lemma)}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
   }, [savedItems, scope, videoSourceLang, videoVocab]);
 
   const activeDeck = deckSubset ?? fullDeck;

@@ -12,6 +12,7 @@ import {
   Loader2,
   RefreshCw,
   Sparkles,
+  Youtube,
 } from "lucide-react";
 import { useAnalysisQueue } from "@/hooks/useAnalysisQueue";
 import { findActiveCueIndex } from "@/lib/srt";
@@ -27,9 +28,14 @@ import { SavedVocabTab } from "./SavedVocabTab";
 import { TranscriptTab } from "./TranscriptTab";
 import { VideoPlayer } from "./VideoPlayer";
 import { WordDetailCard } from "./WordDetailCard";
+import { YouTubePlayer, type YouTubePlayerHandle } from "./YouTubePlayer";
+
+export type MediaSource =
+  | { kind: "local"; videoFile: File }
+  | { kind: "youtube"; videoId: string; title: string; trackLabel?: string };
 
 interface VideoWorkspaceProps {
-  videoFile: File;
+  mediaSource: MediaSource;
   srtText: string;
   cues: SubtitleCue[];
   sourceLang: SourceLanguage;
@@ -53,7 +59,7 @@ interface VideoWorkspaceProps {
 }
 
 export function VideoWorkspace({
-  videoFile,
+  mediaSource,
   srtText,
   cues,
   sourceLang,
@@ -69,6 +75,7 @@ export function VideoWorkspace({
   onBackToSetup,
 }: VideoWorkspaceProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const ytRef = useRef<YouTubePlayerHandle | null>(null);
   const [videoUrl, setVideoUrl] = useState<string>("");
   const [currentTimeMs, setCurrentTimeMs] = useState(0);
   const [durationMs, setDurationMs] = useState(0);
@@ -83,16 +90,24 @@ export function VideoWorkspace({
   const [lookupError, setLookupError] = useState<string | null>(null);
   const lastLookupRef = useRef<{ word: string; cue: SubtitleCue } | null>(null);
 
-  const videoTitle = videoFile.name.replace(/\.[^.]+$/, "");
+  const isYouTube = mediaSource.kind === "youtube";
+  const videoTitle =
+    mediaSource.kind === "youtube"
+      ? mediaSource.title
+      : mediaSource.videoFile.name.replace(/\.[^.]+$/, "");
 
-  // Create & clean up local ObjectURL for zero-upload local video playback
+  // Create & clean up local ObjectURL for local video mode
   useEffect(() => {
-    const url = URL.createObjectURL(videoFile);
+    if (mediaSource.kind !== "local") {
+      setVideoUrl("");
+      return;
+    }
+    const url = URL.createObjectURL(mediaSource.videoFile);
     setVideoUrl(url);
     return () => {
       URL.revokeObjectURL(url);
     };
-  }, [videoFile]);
+  }, [mediaSource]);
 
   // Run chunked Gemini analysis with IndexedDB cache + retry queue
   const {
@@ -115,8 +130,9 @@ export function VideoWorkspace({
     modelName: settings.modelName,
   });
 
-  // Track video playback events smoothly
+  // Track local HTML5 video playback events smoothly
   useEffect(() => {
+    if (isYouTube) return;
     const video = videoRef.current;
     if (!video) return;
 
@@ -136,7 +152,7 @@ export function VideoWorkspace({
       video.removeEventListener("play", onPlay);
       video.removeEventListener("pause", onPause);
     };
-  }, [videoUrl]);
+  }, [isYouTube, videoUrl]);
 
   const effectiveTimeMs = currentTimeMs + subtitleOffsetMs;
   const activeCueIdx = useMemo(
@@ -149,15 +165,42 @@ export function VideoWorkspace({
     [activeCue, vocabByCueId]
   );
 
-  const seekMs = useCallback((ms: number) => {
-    const video = videoRef.current;
-    if (!video) return;
-    const clamped = Math.max(0, ms);
-    video.currentTime = clamped / 1000;
-    setCurrentTimeMs(clamped);
-  }, []);
+  const pauseMedia = useCallback(() => {
+    if (isYouTube) {
+      ytRef.current?.pause();
+    } else if (videoRef.current && !videoRef.current.paused) {
+      videoRef.current.pause();
+    }
+  }, [isYouTube]);
+
+  const playMedia = useCallback(() => {
+    if (isYouTube) {
+      ytRef.current?.play();
+    } else if (videoRef.current?.paused) {
+      void videoRef.current.play();
+    }
+  }, [isYouTube]);
+
+  const seekMs = useCallback(
+    (ms: number) => {
+      const clamped = Math.max(0, ms);
+      if (isYouTube) {
+        ytRef.current?.seekMs(clamped);
+        return;
+      }
+      const video = videoRef.current;
+      if (!video) return;
+      video.currentTime = clamped / 1000;
+      setCurrentTimeMs(clamped);
+    },
+    [isYouTube]
+  );
 
   const togglePlay = useCallback(() => {
+    if (isYouTube) {
+      ytRef.current?.togglePlay();
+      return;
+    }
     const video = videoRef.current;
     if (!video) return;
     if (video.paused) {
@@ -165,7 +208,7 @@ export function VideoWorkspace({
     } else {
       video.pause();
     }
-  }, []);
+  }, [isYouTube]);
 
   const jumpToCue = useCallback(
     (cue: SubtitleCue) => {
@@ -197,14 +240,15 @@ export function VideoWorkspace({
   const handleReplayCue = useCallback(() => {
     if (activeCue) {
       jumpToCue(activeCue);
-      if (videoRef.current?.paused) {
-        void videoRef.current.play();
-      }
+      playMedia();
       return;
     }
     const prev = [...cues].reverse().find((c) => c.startMs <= effectiveTimeMs);
-    if (prev) jumpToCue(prev);
-  }, [activeCue, cues, effectiveTimeMs, jumpToCue]);
+    if (prev) {
+      jumpToCue(prev);
+      playMedia();
+    }
+  }, [activeCue, cues, effectiveTimeMs, jumpToCue, playMedia]);
 
   // Global keyboard shortcuts (disabled when typing in inputs)
   useEffect(() => {
@@ -251,8 +295,8 @@ export function VideoWorkspace({
 
   const handleSelectVocab = useCallback(
     (vocab: VocabEntry, cue: SubtitleCue) => {
-      if (settings.autoPauseOnClick && videoRef.current && !videoRef.current.paused) {
-        videoRef.current.pause();
+      if (settings.autoPauseOnClick) {
+        pauseMedia();
       }
       setLookupError(null);
       setLookingUpWord(null);
@@ -260,13 +304,13 @@ export function VideoWorkspace({
       setSelectedCue(cue);
       setActiveTab("details");
     },
-    [settings.autoPauseOnClick]
+    [pauseMedia, settings.autoPauseOnClick]
   );
 
   const handleLookupWord = useCallback(
     async (word: string, cue: SubtitleCue) => {
-      if (settings.autoPauseOnClick && videoRef.current && !videoRef.current.paused) {
-        videoRef.current.pause();
+      if (settings.autoPauseOnClick) {
+        pauseMedia();
       }
       lastLookupRef.current = { word, cue };
       setSelectedCue(cue);
@@ -289,7 +333,7 @@ export function VideoWorkspace({
         setLookingUpWord(null);
       }
     },
-    [cues, lookupWord, settings.autoPauseOnClick]
+    [cues, lookupWord, pauseMedia, settings.autoPauseOnClick]
   );
 
   function handleCycleFontSize() {
@@ -315,11 +359,12 @@ export function VideoWorkspace({
 
           <div className="min-w-0">
             <div className="flex items-center gap-2">
+              {isYouTube && <Youtube className="h-4 w-4 shrink-0 text-[#FB7185]" />}
               <h1 className="truncate text-sm font-semibold text-[var(--text)]">
                 {videoTitle}
               </h1>
               <span className="shrink-0 rounded bg-[var(--elevated)] px-1.5 py-0.5 text-[11px] font-semibold uppercase text-[#38BDF8]">
-                {sourceLang} · {cefrLevel}
+                {sourceLang} · {cefrLevel}+
               </span>
             </div>
           </div>
@@ -327,7 +372,6 @@ export function VideoWorkspace({
 
         {/* Center/Right: Analysis Status + Actions */}
         <div className="flex flex-wrap items-center gap-2">
-          {/* Analysis Progress Pill */}
           {loadedFromCache ? (
             <span className="inline-flex items-center gap-1.5 rounded-full border border-[#4ADE80]/30 bg-[#4ADE80]/10 px-2.5 py-1 text-xs text-[#4ADE80]">
               <CheckCircle2 className="h-3.5 w-3.5" />
@@ -414,48 +458,91 @@ export function VideoWorkspace({
 
       {/* Main Split Workspace */}
       <main className="mx-auto grid w-full max-w-[1600px] flex-1 grid-cols-1 gap-4 p-4 lg:grid-cols-12">
-        {/* Left: Video Player & Subtitle Overlay */}
+        {/* Left: Local Video OR YouTube Player */}
         <section className="lg:col-span-8">
-          <VideoPlayer
-            videoUrl={videoUrl}
-            videoRef={videoRef}
-            cues={cues}
-            activeCue={activeCue}
-            vocabForActiveCue={vocabForActiveCue}
-            dualTranslation={
-              activeCue && sourceLang !== "en" ? translations[activeCue.id] : undefined
-            }
-            sourceLang={sourceLang}
-            currentTimeMs={currentTimeMs}
-            durationMs={durationMs}
-            isPlaying={isPlaying}
-            subtitleOffsetMs={subtitleOffsetMs}
-            autoPauseOnClick={settings.autoPauseOnClick}
-            showDualSubtitles={settings.showDualSubtitles}
-            blurDualSubtitles={settings.blurDualSubtitles}
-            subtitleFontSize={settings.subtitleFontSize}
-            selectedVocabId={selectedVocab?.id ?? null}
-            lookingUpWord={lookingUpWord}
-            onTogglePlay={togglePlay}
-            onSeekMs={seekMs}
-            onPrevCue={handlePrevCue}
-            onNextCue={handleNextCue}
-            onReplayCue={handleReplayCue}
-            onChangeOffsetMs={(delta) => setSubtitleOffsetMs((o) => o + delta)}
-            onResetOffsetMs={() => setSubtitleOffsetMs(0)}
-            onToggleAutoPause={() =>
-              onUpdateSettings({ autoPauseOnClick: !settings.autoPauseOnClick })
-            }
-            onToggleDualSubtitles={() =>
-              onUpdateSettings({ showDualSubtitles: !settings.showDualSubtitles })
-            }
-            onToggleBlurDual={() =>
-              onUpdateSettings({ blurDualSubtitles: !settings.blurDualSubtitles })
-            }
-            onCycleFontSize={handleCycleFontSize}
-            onSelectVocab={handleSelectVocab}
-            onLookupWord={handleLookupWord}
-          />
+          {mediaSource.kind === "youtube" ? (
+            <YouTubePlayer
+              ref={ytRef}
+              videoId={mediaSource.videoId}
+              activeCue={activeCue}
+              vocabForActiveCue={vocabForActiveCue}
+              dualTranslation={
+                activeCue && sourceLang !== "en" ? translations[activeCue.id] : undefined
+              }
+              sourceLang={sourceLang}
+              currentTimeMs={currentTimeMs}
+              durationMs={durationMs}
+              isPlaying={isPlaying}
+              subtitleOffsetMs={subtitleOffsetMs}
+              autoPauseOnClick={settings.autoPauseOnClick}
+              showDualSubtitles={settings.showDualSubtitles}
+              blurDualSubtitles={settings.blurDualSubtitles}
+              subtitleFontSize={settings.subtitleFontSize}
+              selectedVocabId={selectedVocab?.id ?? null}
+              lookingUpWord={lookingUpWord}
+              onTimeUpdateMs={setCurrentTimeMs}
+              onDurationMs={setDurationMs}
+              onPlayStateChange={setIsPlaying}
+              onPrevCue={handlePrevCue}
+              onNextCue={handleNextCue}
+              onReplayCue={handleReplayCue}
+              onChangeOffsetMs={(delta) => setSubtitleOffsetMs((o) => o + delta)}
+              onResetOffsetMs={() => setSubtitleOffsetMs(0)}
+              onToggleAutoPause={() =>
+                onUpdateSettings({ autoPauseOnClick: !settings.autoPauseOnClick })
+              }
+              onToggleDualSubtitles={() =>
+                onUpdateSettings({ showDualSubtitles: !settings.showDualSubtitles })
+              }
+              onToggleBlurDual={() =>
+                onUpdateSettings({ blurDualSubtitles: !settings.blurDualSubtitles })
+              }
+              onCycleFontSize={handleCycleFontSize}
+              onSelectVocab={handleSelectVocab}
+              onLookupWord={handleLookupWord}
+            />
+          ) : (
+            <VideoPlayer
+              videoUrl={videoUrl}
+              videoRef={videoRef}
+              cues={cues}
+              activeCue={activeCue}
+              vocabForActiveCue={vocabForActiveCue}
+              dualTranslation={
+                activeCue && sourceLang !== "en" ? translations[activeCue.id] : undefined
+              }
+              sourceLang={sourceLang}
+              currentTimeMs={currentTimeMs}
+              durationMs={durationMs}
+              isPlaying={isPlaying}
+              subtitleOffsetMs={subtitleOffsetMs}
+              autoPauseOnClick={settings.autoPauseOnClick}
+              showDualSubtitles={settings.showDualSubtitles}
+              blurDualSubtitles={settings.blurDualSubtitles}
+              subtitleFontSize={settings.subtitleFontSize}
+              selectedVocabId={selectedVocab?.id ?? null}
+              lookingUpWord={lookingUpWord}
+              onTogglePlay={togglePlay}
+              onSeekMs={seekMs}
+              onPrevCue={handlePrevCue}
+              onNextCue={handleNextCue}
+              onReplayCue={handleReplayCue}
+              onChangeOffsetMs={(delta) => setSubtitleOffsetMs((o) => o + delta)}
+              onResetOffsetMs={() => setSubtitleOffsetMs(0)}
+              onToggleAutoPause={() =>
+                onUpdateSettings({ autoPauseOnClick: !settings.autoPauseOnClick })
+              }
+              onToggleDualSubtitles={() =>
+                onUpdateSettings({ showDualSubtitles: !settings.showDualSubtitles })
+              }
+              onToggleBlurDual={() =>
+                onUpdateSettings({ blurDualSubtitles: !settings.blurDualSubtitles })
+              }
+              onCycleFontSize={handleCycleFontSize}
+              onSelectVocab={handleSelectVocab}
+              onLookupWord={handleLookupWord}
+            />
+          )}
 
           {/* Subtle Keyboard Shortcut Bar */}
           <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-[var(--muted)]">

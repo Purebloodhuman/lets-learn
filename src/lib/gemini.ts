@@ -4,6 +4,7 @@ import {
   DEFAULT_GEMINI_MODEL,
   getCefrLevelsAtOrAbove,
   isAtOrAboveCefr,
+  normalizeLemmaKey,
   type CefrLevel,
   type ChunkAnalysisResult,
   type SourceLanguage,
@@ -171,13 +172,22 @@ export function normalizeVocabList(
   rawList: unknown,
   validCueIds: Set<number>,
   fallbackCefr: CefrLevel,
-  minCefr?: CefrLevel
+  options?: {
+    sourceLang?: SourceLanguage;
+    minCefr?: CefrLevel;
+    excludeLemmas?: string[];
+  }
 ): VocabEntry[] {
   if (!Array.isArray(rawList)) return [];
 
-  const seen = new Set<string>();
+  const minCefr = options?.minCefr;
+  const langPrefix = options?.sourceLang ?? "en";
+  const excludedSet = new Set(
+    (options?.excludeLemmas ?? []).map((l) => normalizeLemmaKey(l)).filter(Boolean)
+  );
+
+  const byLemma = new Map<string, VocabEntry>();
   const validLevels = new Set<CefrLevel>(["A1", "A2", "B1", "B2", "C1", "C2"]);
-  const result: VocabEntry[] = [];
 
   for (const item of rawList) {
     if (!item || typeof item !== "object") continue;
@@ -201,9 +211,22 @@ export function normalizeVocabList(
       continue;
     }
 
-    const dedupeKey = `${lemma.toLowerCase()}::${surfaceForm.toLowerCase()}::${cueIds[0]}`;
-    if (seen.has(dedupeKey)) continue;
-    seen.add(dedupeKey);
+    const lemmaKey = normalizeLemmaKey(lemma);
+    if (!lemmaKey || excludedSet.has(lemmaKey)) {
+      continue;
+    }
+
+    // Merge duplicate occurrences of the same lemma within the same chunk
+    const existing = byLemma.get(lemmaKey);
+    if (existing) {
+      existing.cueIds = Array.from(new Set([...existing.cueIds, ...cueIds])).sort(
+        (a, b) => a - b
+      );
+      const forms = new Set(existing.surfaceForms ?? [existing.surfaceForm]);
+      forms.add(surfaceForm);
+      existing.surfaceForms = Array.from(forms);
+      continue;
+    }
 
     const rawCategory = String(obj.category ?? "word").toLowerCase();
     const category: "word" | "idiom" = rawCategory === "idiom" ? "idiom" : "word";
@@ -211,10 +234,11 @@ export function normalizeVocabList(
     const ex = (obj.exampleSentence ?? {}) as Record<string, unknown>;
     const exTarget = String(ex.target ?? "").trim();
 
-    result.push({
-      id: `${lemma.toLowerCase().replace(/\s+/g, "_")}::${cueIds[0]}`,
-      cueIds,
+    byLemma.set(lemmaKey, {
+      id: `${langPrefix}::${lemmaKey.replace(/\s+/g, "_")}`,
+      cueIds: Array.from(new Set(cueIds)).sort((a, b) => a - b),
       surfaceForm,
+      surfaceForms: [surfaceForm],
       lemma,
       reading: String(obj.reading ?? "").trim(),
       partOfSpeech: String(obj.partOfSpeech ?? (category === "idiom" ? "expression" : "word")).trim(),
@@ -231,7 +255,7 @@ export function normalizeVocabList(
     });
   }
 
-  return result;
+  return Array.from(byLemma.values());
 }
 
 export function resolveModelName(modelName?: string): string {
@@ -283,18 +307,27 @@ export async function analyzeSubtitleChunk(params: {
   cues: SubtitleCue[];
   sourceLang: SourceLanguage;
   cefrLevel: CefrLevel;
+  knownLemmas?: string[];
 }): Promise<ChunkAnalysisResult> {
-  const { apiKey, cues, sourceLang, cefrLevel } = params;
+  const { apiKey, cues, sourceLang, cefrLevel, knownLemmas = [] } = params;
   const model = resolveModelName(params.modelName);
   const ai = new GoogleGenAI({ apiKey });
 
   const formattedCues = cues.map((c) => `[${c.id}] ${c.text}`).join("\n");
   const validCueIds = new Set(cues.map((c) => c.id));
+  const cleanKnownLemmas = Array.from(
+    new Set(knownLemmas.map((l) => l.trim()).filter(Boolean))
+  ).slice(0, 250);
 
   const translationRule =
     sourceLang === "en"
       ? "Do NOT include line translations (the video is already in English)."
       : `Provide a natural English translation in 'translations' for EVERY cue ID listed (all ${cues.length} cues).`;
+
+  const dedupeRule =
+    cleanKnownLemmas.length > 0
+      ? `NO DUPLICATES: Never repeat the same lemma twice in your output (group multiple occurrences into one entry with all matching cueIds). Also DO NOT generate entries for lemmas already analyzed in earlier chunks: ${cleanKnownLemmas.join(", ")}.`
+      : `NO DUPLICATES: Never repeat the same lemma twice in your output. If a word or phrase appears in multiple cues, emit ONE entry containing all matching cueIds.`;
 
   const allowedLevels = getCefrLevelsAtOrAbove(cefrLevel).join(", ");
   const prompt = `You are an expert ${LANG_NAME[sourceLang]} language tutor creating interactive video subtitle annotations for an English-speaking learner.
@@ -307,10 +340,11 @@ Explanation Language: English (ALL meanings, notes, and translations MUST be in 
 Instructions:
 1. ${translationRule}
 2. STRICT DIFFICULTY RULE: Identify ONLY words, idioms, phrasal verbs, and expressions whose true CEFR level is ${cefrLevel} or higher (${allowedLevels}). Exclude ALL words strictly below ${cefrLevel}. Always assign each item its honest CEFR level (do not inflate easy words). Aim for roughly 1–3 standout items per 2–4 cues when present; return an empty list if no terms meet ${cefrLevel}+.
-3. Prioritize idioms, phrasal verbs, and multi-word expressions (category: "idiom") alongside key vocabulary words (category: "word").
-4. CRITICAL: 'surfaceForm' MUST be the EXACT verbatim substring from the subtitle cue text so the app can highlight it accurately.
-5. Keep contextualMeaning concise (1–2 sentences) and specific to the dialogue context.
-6. Provide accurate 'reading' as ${READING_INSTRUCTION[sourceLang]}.
+3. ${dedupeRule}
+4. Prioritize idioms, phrasal verbs, and multi-word expressions (category: "idiom") alongside key vocabulary words (category: "word").
+5. CRITICAL: 'surfaceForm' MUST be the EXACT verbatim substring from the subtitle cue text so the app can highlight it accurately.
+6. Keep contextualMeaning concise (1–2 sentences) and specific to the dialogue context.
+7. Provide accurate 'reading' as ${READING_INSTRUCTION[sourceLang]}.
 
 Subtitle Cues:
 ${formattedCues}`;
@@ -361,12 +395,11 @@ ${formattedCues}`;
         });
       }
 
-      const vocabulary = normalizeVocabList(
-        parsed.vocabulary,
-        validCueIds,
-        cefrLevel,
-        cefrLevel
-      );
+      const vocabulary = normalizeVocabList(parsed.vocabulary, validCueIds, cefrLevel, {
+        sourceLang,
+        minCefr: cefrLevel,
+        excludeLemmas: cleanKnownLemmas,
+      });
 
       if (sourceLang === "en") {
         return { vocabulary };
@@ -470,7 +503,9 @@ Instructions:
       parsed.cueIds = [cueId];
       if (!parsed.surfaceForm) parsed.surfaceForm = word;
 
-      const normalized = normalizeVocabList([parsed], new Set([cueId]), cefrLevel);
+      const normalized = normalizeVocabList([parsed], new Set([cueId]), cefrLevel, {
+        sourceLang,
+      });
       if (normalized.length === 0) {
         throw new ApiError("Lookup result was missing required fields.", {
           status: 502,

@@ -8,13 +8,14 @@ import {
 } from "@/lib/db";
 import { ApiError, computeBackoffMs } from "@/lib/retry";
 import { chunkCues, hashText } from "@/lib/srt";
-import type {
-  CefrLevel,
-  ChunkAnalysisResult,
-  ChunkState,
-  SourceLanguage,
-  SubtitleCue,
-  VocabEntry,
+import {
+  normalizeLemmaKey,
+  type CefrLevel,
+  type ChunkAnalysisResult,
+  type ChunkState,
+  type SourceLanguage,
+  type SubtitleCue,
+  type VocabEntry,
 } from "@/lib/types";
 
 interface UseAnalysisQueueParams {
@@ -28,22 +29,42 @@ interface UseAnalysisQueueParams {
 }
 
 function mergeVocab(existing: VocabEntry[], incoming: VocabEntry[]): VocabEntry[] {
-  const map = new Map<string, VocabEntry>();
-  for (const item of existing) {
-    map.set(item.id, item);
-  }
-  for (const item of incoming) {
-    const prev = map.get(item.id);
+  const byLemma = new Map<string, VocabEntry>();
+
+  const upsert = (item: VocabEntry) => {
+    const key = normalizeLemmaKey(item.lemma || item.surfaceForm);
+    if (!key) return;
+
+    const prev = byLemma.get(key);
+    const incomingForms =
+      item.surfaceForms && item.surfaceForms.length > 0
+        ? item.surfaceForms
+        : [item.surfaceForm];
+
     if (prev) {
       const mergedCueIds = Array.from(new Set([...prev.cueIds, ...item.cueIds])).sort(
         (a, b) => a - b
       );
-      map.set(item.id, { ...prev, ...item, cueIds: mergedCueIds });
+      const mergedForms = Array.from(
+        new Set([...(prev.surfaceForms ?? [prev.surfaceForm]), ...incomingForms])
+      );
+      byLemma.set(key, {
+        ...prev,
+        cueIds: mergedCueIds,
+        surfaceForms: mergedForms,
+      });
     } else {
-      map.set(item.id, item);
+      byLemma.set(key, {
+        ...item,
+        cueIds: Array.from(new Set(item.cueIds)).sort((a, b) => a - b),
+        surfaceForms: Array.from(new Set(incomingForms)),
+      });
     }
-  }
-  return Array.from(map.values());
+  };
+
+  for (const item of existing) upsert(item);
+  for (const item of incoming) upsert(item);
+  return Array.from(byLemma.values());
 }
 
 function sleep(ms: number): Promise<void> {
@@ -117,6 +138,7 @@ export function useAnalysisQueue({
               sourceLang,
               cefrLevel,
               modelName,
+              knownLemmas: vocabRef.current.map((v) => v.lemma),
             }),
           });
 
@@ -339,7 +361,7 @@ export function useAnalysisQueue({
       const initialCompleted = new Set<number>(cached?.completedChunkIndices ?? []);
       completedSetRef.current = initialCompleted;
       translationsRef.current = cached?.translations ?? {};
-      vocabRef.current = cached?.vocabulary ?? [];
+      vocabRef.current = mergeVocab([], cached?.vocabulary ?? []);
 
       setTranslations(translationsRef.current);
       setVocabulary(vocabRef.current);
