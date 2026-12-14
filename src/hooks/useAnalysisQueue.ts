@@ -107,7 +107,9 @@ export function useAnalysisQueue({
   const vocabRef = useRef<VocabEntry[]>([]);
   const completedSetRef = useRef<Set<number>>(new Set());
   const totalChunksRef = useRef<number>(0);
-  const cancelledRef = useRef<boolean>(false);
+  const runIdRef = useRef<number>(0);
+  const activeAbortRef = useRef<AbortController | null>(null);
+  const runningChunksRef = useRef<boolean>(false);
   const rateLimitedRef = useRef<boolean>(false);
 
   const persistCache = useCallback(async () => {
@@ -155,14 +157,25 @@ export function useAnalysisQueue({
   const callAnalyzeChunkApi = useCallback(
     async (
       chunkCuesList: SubtitleCue[],
+      signal: AbortSignal,
       onRetryAttempt?: (attempt: number) => void
     ): Promise<ChunkAnalysisResult> => {
       const maxAttempts = 4;
 
       for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        if (signal.aborted) {
+          throw new ApiError("Analysis aborted.", {
+            status: 499,
+            retryable: false,
+            code: "ABORTED",
+          });
+        }
+
+        let res: Response;
         try {
-          const res = await fetch("/api/analyze", {
+          res = await fetch("/api/analyze", {
             method: "POST",
+            signal,
             headers: {
               "Content-Type": "application/json",
               "x-gemini-api-key": apiKey,
@@ -176,77 +189,90 @@ export function useAnalysisQueue({
               includeBurmese,
             }),
           });
-
-          const data = (await res.json().catch(() => ({}))) as ChunkAnalysisResult & {
-            error?: string;
-            code?: string;
-            retryable?: boolean;
-            retryAfterMs?: number;
-          };
-
-          if (res.ok) {
-            return {
-              translations: data.translations,
-              vocabulary: Array.isArray(data.vocabulary) ? data.vocabulary : [],
-            };
-          }
-
-          // Adaptive chunk splitting when hitting MAX_TOKENS
-          if (data.code === "MAX_TOKENS" && chunkCuesList.length >= 16) {
-            const mid = Math.ceil(chunkCuesList.length / 2);
-            const firstHalf = await callAnalyzeChunkApi(chunkCuesList.slice(0, mid));
-            const secondHalf = await callAnalyzeChunkApi(chunkCuesList.slice(mid));
-            return {
-              translations: [
-                ...(firstHalf.translations ?? []),
-                ...(secondHalf.translations ?? []),
-              ],
-              vocabulary: mergeVocab(firstHalf.vocabulary, secondHalf.vocabulary),
-            };
-          }
-
-          const isFatal =
-            res.status === 400 ||
-            res.status === 401 ||
-            res.status === 403 ||
-            res.status === 404 ||
-            data.retryable === false;
-
-          if (res.status === 429) {
-            rateLimitedRef.current = true;
-            setRateLimited(true);
-          }
-
-          const err = new ApiError(
-            data.error || `Analysis failed with status ${res.status}`,
-            {
-              status: res.status,
-              retryable: !isFatal,
-              retryAfterMs: data.retryAfterMs,
-              code: data.code,
-            }
-          );
-
-          if (isFatal || attempt >= maxAttempts) {
-            throw err;
-          }
-
-          onRetryAttempt?.(attempt + 1);
-          const delay = computeBackoffMs(attempt, 1200, 15_000, data.retryAfterMs);
-          await sleep(delay);
         } catch (err) {
-          if (err instanceof ApiError) {
-            if (!err.retryable || attempt >= maxAttempts) throw err;
-          } else if (attempt >= maxAttempts) {
-            throw new ApiError("Network error while analyzing subtitles.", {
-              status: 503,
-              retryable: true,
-              code: "NETWORK_ERROR",
+          if (signal.aborted) {
+            throw new ApiError("Analysis aborted.", {
+              status: 499,
+              retryable: false,
+              code: "ABORTED",
             });
+          }
+          if (attempt >= maxAttempts) {
+            throw new ApiError(
+              err instanceof Error ? err.message : "Network error while analyzing subtitles.",
+              { status: 503, retryable: true, code: "NETWORK_ERROR" }
+            );
           }
           onRetryAttempt?.(attempt + 1);
           await sleep(computeBackoffMs(attempt, 1200, 15_000));
+          continue;
         }
+
+        const data = (await res.json().catch(() => ({}))) as ChunkAnalysisResult & {
+          error?: string;
+          code?: string;
+          retryable?: boolean;
+          retryAfterMs?: number;
+        };
+
+        if (res.ok) {
+          return {
+            translations: data.translations,
+            vocabulary: Array.isArray(data.vocabulary) ? data.vocabulary : [],
+          };
+        }
+
+        // Adaptive chunk splitting when hitting MAX_TOKENS — returns directly without re-entering outer retry loop
+        if (data.code === "MAX_TOKENS" && chunkCuesList.length >= 16) {
+          const mid = Math.ceil(chunkCuesList.length / 2);
+          const firstHalf = await callAnalyzeChunkApi(
+            chunkCuesList.slice(0, mid),
+            signal,
+            onRetryAttempt
+          );
+          const secondHalf = await callAnalyzeChunkApi(
+            chunkCuesList.slice(mid),
+            signal,
+            onRetryAttempt
+          );
+          return {
+            translations: [
+              ...(firstHalf.translations ?? []),
+              ...(secondHalf.translations ?? []),
+            ],
+            vocabulary: mergeVocab(firstHalf.vocabulary, secondHalf.vocabulary),
+          };
+        }
+
+        const isFatal =
+          res.status === 400 ||
+          res.status === 401 ||
+          res.status === 403 ||
+          res.status === 404 ||
+          data.retryable === false;
+
+        if (res.status === 429) {
+          rateLimitedRef.current = true;
+          setRateLimited(true);
+        }
+
+        const err = new ApiError(
+          data.error || `Analysis failed with status ${res.status}`,
+          {
+            status: res.status,
+            retryable: !isFatal,
+            retryAfterMs: data.retryAfterMs,
+            code: data.code,
+          }
+        );
+
+        if (isFatal || attempt >= maxAttempts) {
+          throw err;
+        }
+
+        onRetryAttempt?.(attempt + 1);
+        const delay = computeBackoffMs(attempt, 1200, 15_000, data.retryAfterMs);
+        await sleep(delay);
       }
 
       throw new ApiError("Chunk failed after retries.", {
@@ -258,14 +284,22 @@ export function useAnalysisQueue({
   );
 
   const runChunks = useCallback(
-    async (chunkList: ChunkState[], targetIndices: number[]) => {
+    async (
+      chunkList: ChunkState[],
+      targetIndices: number[],
+      runId: number,
+      signal: AbortSignal
+    ) => {
       if (targetIndices.length === 0) return;
+
+      const isStale = () => runId !== runIdRef.current || signal.aborted;
+      runningChunksRef.current = true;
 
       let cursor = 0;
       let shouldStopAll = false;
 
       const processOne = async (chunkIdx: number) => {
-        if (cancelledRef.current || shouldStopAll) return;
+        if (isStale() || shouldStopAll) return;
         const target = chunkList[chunkIdx];
         if (!target) return;
 
@@ -278,18 +312,22 @@ export function useAnalysisQueue({
         );
 
         try {
-          const result = await callAnalyzeChunkApi(target.cues, (nextAttempt) => {
-            if (cancelledRef.current) return;
-            setChunks((prev) =>
-              prev.map((c) =>
-                c.index === chunkIdx
-                  ? { ...c, status: "retrying", attempt: nextAttempt }
-                  : c
-              )
-            );
-          });
+          const result = await callAnalyzeChunkApi(
+            target.cues,
+            signal,
+            (nextAttempt) => {
+              if (isStale()) return;
+              setChunks((prev) =>
+                prev.map((c) =>
+                  c.index === chunkIdx
+                    ? { ...c, status: "retrying", attempt: nextAttempt }
+                    : c
+                )
+              );
+            }
+          );
 
-          if (cancelledRef.current) return;
+          if (isStale()) return;
 
           if (result.translations && result.translations.length > 0) {
             const nextEn = { ...translationsRef.current };
@@ -330,7 +368,7 @@ export function useAnalysisQueue({
           );
           await persistCache();
         } catch (err) {
-          if (cancelledRef.current) return;
+          if (isStale()) return;
           const apiErr =
             err instanceof ApiError
               ? err
@@ -354,46 +392,58 @@ export function useAnalysisQueue({
         }
       };
 
-      // Priority: finish the very first target chunk immediately so playback starts fast
-      const firstIdx = targetIndices[0];
-      cursor = 1;
-      await processOne(firstIdx);
-      if (cancelledRef.current || shouldStopAll) return;
+      try {
+        // Priority: finish the very first target chunk immediately so playback starts fast
+        const firstIdx = targetIndices[0];
+        cursor = 1;
+        await processOne(firstIdx);
+        if (isStale() || shouldStopAll) return;
 
-      // Remaining chunks: up to 2 in flight (throttles to 1 with cooldown if 429 occurred)
-      const worker = async (workerId: number) => {
-        while (cursor < targetIndices.length && !cancelledRef.current && !shouldStopAll) {
-          if (workerId > 0 && rateLimitedRef.current) {
-            return;
+        // Remaining chunks: up to 2 in flight (throttles to 1 with cooldown if 429 occurred)
+        const worker = async (workerId: number) => {
+          while (cursor < targetIndices.length && !isStale() && !shouldStopAll) {
+            if (workerId > 0 && rateLimitedRef.current) {
+              return;
+            }
+            const idx = targetIndices[cursor++];
+            await processOne(idx);
+            if (rateLimitedRef.current && !isStale() && !shouldStopAll) {
+              await sleep(2200);
+            }
           }
-          const idx = targetIndices[cursor++];
-          await processOne(idx);
-          if (rateLimitedRef.current && !cancelledRef.current && !shouldStopAll) {
-            await sleep(2200);
-          }
+        };
+
+        const concurrency = Math.min(2, targetIndices.length - 1);
+        if (concurrency <= 0) return;
+
+        const workers = Array.from({ length: concurrency }, (_, wIdx) => worker(wIdx));
+        await Promise.all(workers);
+      } finally {
+        if (runId === runIdRef.current) {
+          runningChunksRef.current = false;
         }
-      };
-
-      const concurrency = Math.min(2, targetIndices.length - 1);
-      if (concurrency <= 0) return;
-
-      const workers = Array.from({ length: concurrency }, (_, wIdx) => worker(wIdx));
-      await Promise.all(workers);
+      }
     },
     [callAnalyzeChunkApi, persistCache]
   );
 
   // Initialize & start analysis when session starts
   useEffect(() => {
-    cancelledRef.current = false;
+    const myRunId = ++runIdRef.current;
+    activeAbortRef.current?.abort();
+    const controller = new AbortController();
+    activeAbortRef.current = controller;
+    const isStale = () => myRunId !== runIdRef.current || controller.signal.aborted;
+
     rateLimitedRef.current = false;
+    runningChunksRef.current = false;
     setFatalError(null);
     setRateLimited(false);
     setLoadedFromCache(false);
 
     async function init() {
       const srtHash = await hashText(srtText);
-      if (cancelledRef.current) return;
+      if (isStale()) return;
 
       const cacheKey = buildCacheKey({
         srtHash,
@@ -409,12 +459,12 @@ export function useAnalysisQueue({
       totalChunksRef.current = cueChunks.length;
 
       const cached = await getCachedAnalysis(cacheKey).catch(() => undefined);
-      if (cancelledRef.current) return;
+      if (isStale()) return;
 
       hasStoredVideoRef.current = Boolean(cached?.hasStoredVideo);
       if (sourceKind === "local" && localVideoFile && !hasStoredVideoRef.current) {
         const savedBlob = await saveCachedVideoBlob(cacheKey, localVideoFile);
-        if (cancelledRef.current) return;
+        if (isStale()) return;
         hasStoredVideoRef.current = savedBlob;
       }
 
@@ -451,29 +501,35 @@ export function useAnalysisQueue({
 
       // Persist session cues & video metadata immediately so 1-click reopen is ready even mid-analysis
       await persistCache();
+      if (isStale()) return;
 
       if (!apiKey.trim()) {
         setFatalError("Missing Gemini API key. Open Settings to add your key.");
         return;
       }
 
-      await runChunks(initialChunkStates, pendingIndices);
+      await runChunks(initialChunkStates, pendingIndices, myRunId, controller.signal);
     }
 
     void init();
 
     return () => {
-      cancelledRef.current = true;
+      controller.abort();
+      if (runIdRef.current === myRunId) {
+        runIdRef.current++;
+      }
     };
   }, [apiKey, cefrLevel, cues, includeBurmese, localVideoFile, modelName, persistCache, runChunks, sourceKind, sourceLang, srtText]);
 
   const retryFailedChunks = useCallback(() => {
+    if (runningChunksRef.current) return;
     setFatalError(null);
     const failedIndices = chunks
       .filter((c) => c.status === "failed" || c.status === "pending")
       .map((c) => c.index);
     if (failedIndices.length === 0) return;
-    void runChunks(chunks, failedIndices);
+    const signal = activeAbortRef.current?.signal ?? new AbortController().signal;
+    void runChunks(chunks, failedIndices, runIdRef.current, signal);
   }, [chunks, runChunks]);
 
   const lookupWord = useCallback(
@@ -490,26 +546,39 @@ export function useAnalysisQueue({
         });
       }
 
+      const myRunId = runIdRef.current;
       const maxAttempts = 3;
       for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-        const res = await fetch("/api/lookup", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "x-gemini-api-key": apiKey,
-          },
-          body: JSON.stringify({
-            word,
-            cueId: cue.id,
-            cueText: cue.text,
-            prevCueText: prevCue?.text,
-            nextCueText: nextCue?.text,
-            sourceLang,
-            cefrLevel,
-            modelName,
-            includeBurmese,
-          }),
-        });
+        let res: Response;
+        try {
+          res = await fetch("/api/lookup", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "x-gemini-api-key": apiKey,
+            },
+            body: JSON.stringify({
+              word,
+              cueId: cue.id,
+              cueText: cue.text,
+              prevCueText: prevCue?.text,
+              nextCueText: nextCue?.text,
+              sourceLang,
+              cefrLevel,
+              modelName,
+              includeBurmese,
+            }),
+          });
+        } catch (err) {
+          if (attempt >= maxAttempts) {
+            throw new ApiError(
+              err instanceof Error ? err.message : "Network error while looking up word.",
+              { status: 503, retryable: true, code: "NETWORK_ERROR" }
+            );
+          }
+          await sleep(computeBackoffMs(attempt, 800, 8_000));
+          continue;
+        }
 
         const data = (await res.json().catch(() => ({}))) as {
           vocab?: VocabEntry;
@@ -519,10 +588,12 @@ export function useAnalysisQueue({
         };
 
         if (res.ok && data.vocab) {
-          const merged = mergeVocab(vocabRef.current, [data.vocab]);
-          vocabRef.current = merged;
-          setVocabulary(merged);
-          await persistCache();
+          if (myRunId === runIdRef.current) {
+            const merged = mergeVocab(vocabRef.current, [data.vocab]);
+            vocabRef.current = merged;
+            setVocabulary(merged);
+            await persistCache();
+          }
           return data.vocab;
         }
 

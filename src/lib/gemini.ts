@@ -492,7 +492,15 @@ ${formattedCues}`;
 
       return { translations, vocabulary };
     },
-    { maxAttempts: 3, timeoutMs: 30_000, baseDelayMs: 1000, maxDelayMs: 12_000 }
+    {
+      // Only retry malformed/empty JSON once on the server; let the client queue own 429/5xx backoff to prevent 12x retry storms
+      maxAttempts: 2,
+      timeoutMs: 30_000,
+      baseDelayMs: 600,
+      maxDelayMs: 2_000,
+      shouldRetry: (err) =>
+        err.code === "INVALID_JSON" || err.code === "EMPTY_RESPONSE",
+    }
   );
 }
 
@@ -598,6 +606,14 @@ Instructions:
 
       return { ...normalized[0], isOnDemand: true };
     },
-    { maxAttempts: 3, timeoutMs: 15_000, baseDelayMs: 800, maxDelayMs: 8_000 }
+    {
+      // Only retry malformed/empty JSON once on the server; client handles transient network/429/5xx retries
+      maxAttempts: 2,
+      timeoutMs: 15_000,
+      baseDelayMs: 500,
+      maxDelayMs: 1_500,
+      shouldRetry: (err) =>
+        err.code === "INVALID_JSON" || err.code === "EMPTY_RESPONSE",
+    }
   );
 }

@@ -18,7 +18,7 @@ interface TranscriptTabProps {
   onSelectVocab: (vocab: VocabEntry, cue: SubtitleCue) => void;
 }
 
-export function TranscriptTab({
+export const TranscriptTab = React.memo(function TranscriptTab({
   cues,
   activeCueId,
   vocabByCueId,
@@ -58,6 +58,26 @@ export function TranscriptTab({
       );
     });
   }, [burmeseTranslations, cues, onlyHighlighted, query, translations, vocabByCueId]);
+
+  const tokenizedRows = useMemo(() => {
+    return filteredCues.map((cue) => {
+      const cueVocab = vocabByCueId.get(cue.id) ?? [];
+      return {
+        cue,
+        cueVocab,
+        segments: tokenizeSubtitleLine(cue.text, cueVocab, sourceLang),
+        dual: sourceLang !== "en" ? translations[cue.id] : undefined,
+        myDual: includeBurmese ? burmeseTranslations[cue.id] : undefined,
+      };
+    });
+  }, [
+    burmeseTranslations,
+    filteredCues,
+    includeBurmese,
+    sourceLang,
+    translations,
+    vocabByCueId,
+  ]);
 
   return (
     <div className="flex h-full flex-col gap-2.5">
@@ -100,17 +120,13 @@ export function TranscriptTab({
 
       {/* Scrollable Cue List */}
       <div className="flex-1 space-y-1.5 overflow-y-auto pr-1">
-        {filteredCues.length === 0 ? (
+        {tokenizedRows.length === 0 ? (
           <p className="py-8 text-center text-xs text-[var(--muted)]">
             No matching subtitle lines.
           </p>
         ) : (
-          filteredCues.map((cue) => {
+          tokenizedRows.map(({ cue, cueVocab, segments, dual, myDual }) => {
             const isActive = cue.id === activeCueId;
-            const cueVocab = vocabByCueId.get(cue.id) ?? [];
-            const segments = tokenizeSubtitleLine(cue.text, cueVocab, sourceLang);
-            const dual = sourceLang !== "en" ? translations[cue.id] : undefined;
-            const myDual = includeBurmese ? burmeseTranslations[cue.id] : undefined;
 
             return (
               <div
@@ -181,4 +197,4 @@ export function TranscriptTab({
       </div>
     </div>
   );
-}
+});

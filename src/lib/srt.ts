@@ -62,7 +62,7 @@ export function parseSrt(content: string): SubtitleCue[] {
 
   if (!normalized) return [];
 
-  const blocks = normalized.split(/\n{2,}/);
+  const blocks = normalized.split(/\n[ \t]*\n+/);
   const cues: SubtitleCue[] = [];
   let nextId = 1;
 
@@ -100,9 +100,28 @@ export function parseSrt(content: string): SubtitleCue[] {
     });
   }
 
-  // Ensure chronological sorting and sequential 1-based IDs
+  // Ensure chronological sorting, merge simultaneous cues (within 50ms), and clamp overlaps for binary search
   cues.sort((a, b) => a.startMs - b.startMs);
-  return cues.map((cue, idx) => ({ ...cue, id: idx + 1 }));
+  const merged: SubtitleCue[] = [];
+  for (const cue of cues) {
+    const prev = merged[merged.length - 1];
+    if (prev && Math.abs(cue.startMs - prev.startMs) <= 50) {
+      if (!prev.text.includes(cue.text)) {
+        prev.text = `${prev.text} / ${cue.text}`;
+      }
+      prev.endMs = Math.max(prev.endMs, cue.endMs);
+    } else {
+      merged.push({ ...cue });
+    }
+  }
+  for (let i = 0; i < merged.length - 1; i++) {
+    const cur = merged[i];
+    const next = merged[i + 1];
+    if (cur.endMs >= next.startMs) {
+      cur.endMs = Math.max(cur.startMs, next.startMs - 1);
+    }
+  }
+  return merged.map((cue, idx) => ({ ...cue, id: idx + 1 }));
 }
 
 /**

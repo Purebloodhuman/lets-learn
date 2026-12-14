@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   deleteSavedVocab,
   getAllSavedVocab,
@@ -12,10 +12,20 @@ import type { SavedVocabItem, SourceLanguage, VocabEntry } from "@/lib/types";
 export function useSavedVocab() {
   const [items, setItems] = useState<SavedVocabItem[]>([]);
   const [loaded, setLoaded] = useState(false);
+  const itemsRef = useRef<SavedVocabItem[]>([]);
+
+  const syncItems = useCallback((updater: (prev: SavedVocabItem[]) => SavedVocabItem[]) => {
+    setItems((prev) => {
+      const next = updater(prev);
+      itemsRef.current = next;
+      return next;
+    });
+  }, []);
 
   const refresh = useCallback(async () => {
     try {
       const list = await getAllSavedVocab();
+      itemsRef.current = list;
       setItems(list);
     } finally {
       setLoaded(true);
@@ -37,9 +47,9 @@ export function useSavedVocab() {
         sourceSubtitleLine: string;
       }
     ) => {
-      if (savedIds.has(vocab.id)) {
+      if (itemsRef.current.some((i) => i.id === vocab.id)) {
         await deleteSavedVocab(vocab.id);
-        setItems((prev) => prev.filter((i) => i.id !== vocab.id));
+        syncItems((prev) => prev.filter((i) => i.id !== vocab.id));
         return false;
       }
 
@@ -56,20 +66,23 @@ export function useSavedVocab() {
         },
       };
       await putSavedVocab(newItem);
-      setItems((prev) => [newItem, ...prev.filter((i) => i.id !== newItem.id)]);
+      syncItems((prev) => [newItem, ...prev.filter((i) => i.id !== newItem.id)]);
       return true;
     },
-    [savedIds]
+    [syncItems]
   );
 
-  const removeSaved = useCallback(async (id: string) => {
-    await deleteSavedVocab(id);
-    setItems((prev) => prev.filter((i) => i.id !== id));
-  }, []);
+  const removeSaved = useCallback(
+    async (id: string) => {
+      await deleteSavedVocab(id);
+      syncItems((prev) => prev.filter((i) => i.id !== id));
+    },
+    [syncItems]
+  );
 
   const recordReviewResult = useCallback(
     async (id: string, knewIt: boolean) => {
-      const target = items.find((i) => i.id === id);
+      const target = itemsRef.current.find((i) => i.id === id);
       if (!target) return;
 
       const seenCount = target.reviewStats.seenCount + 1;
@@ -85,11 +98,11 @@ export function useSavedVocab() {
       };
 
       await updateSavedVocabStats(id, nextStats);
-      setItems((prev) =>
+      syncItems((prev) =>
         prev.map((i) => (i.id === id ? { ...i, reviewStats: nextStats } : i))
       );
     },
-    [items]
+    [syncItems]
   );
 
   return {

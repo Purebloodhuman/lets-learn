@@ -80,6 +80,7 @@ export function ReviewModal({
   const [flipped, setFlipped] = useState(false);
   const [selectedChoice, setSelectedChoice] = useState<string | null>(null);
   const [correctCount, setCorrectCount] = useState(0);
+  const [answeredCount, setAnsweredCount] = useState(0);
   const [missedCards, setMissedCards] = useState<ReviewCard[]>([]);
   const [finished, setFinished] = useState(false);
   const ttsAvailable = isTtsSupported();
@@ -170,12 +171,14 @@ export function ReviewModal({
     setFlipped(false);
     setSelectedChoice(null);
     setCorrectCount(0);
+    setAnsweredCount(0);
     setMissedCards([]);
     setFinished(false);
   }
 
   function advance(knewIt: boolean) {
     if (!currentCard) return;
+    setAnsweredCount((n) => n + 1);
     if (knewIt) {
       setCorrectCount((c) => c + 1);
     } else {
@@ -214,8 +217,10 @@ export function ReviewModal({
 
     if (remainingCount <= 0) {
       setIndex(0);
+      if (answeredCount > 0) setFinished(true);
     } else if (index >= remainingCount) {
-      setIndex(remainingCount - 1);
+      // Deleted the final remaining card: finish session instead of jumping backward to an already-answered card
+      setFinished(true);
     }
 
     onDeleteCard?.(deletedId, currentCard.isSavedDeck);
@@ -325,11 +330,7 @@ export function ReviewModal({
 
         {/* Body */}
         <div className="p-5">
-          {activeDeck.length === 0 ? (
-            <div className="py-10 text-center text-sm text-[var(--muted)]">
-              No vocabulary items available in this deck yet.
-            </div>
-          ) : finished ? (
+          {finished ? (
             <div className="space-y-5 py-4 text-center">
               <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[#4ADE80]/15 text-[#4ADE80]">
                 <CheckCircle2 className="h-8 w-8" />
@@ -339,9 +340,15 @@ export function ReviewModal({
                   Session Complete!
                 </h3>
                 <p className="mt-1 text-sm text-[var(--muted)]">
-                  You got <strong className="text-[#4ADE80]">{correctCount}</strong> out of{" "}
-                  <strong className="text-[var(--text)]">{activeDeck.length}</strong> right (
-                  {Math.round((correctCount / activeDeck.length) * 100)}%).
+                  {answeredCount > 0 ? (
+                    <>
+                      You got <strong className="text-[#4ADE80]">{correctCount}</strong> out of{" "}
+                      <strong className="text-[var(--text)]">{answeredCount}</strong> right (
+                      {Math.round((correctCount / answeredCount) * 100)}%).
+                    </>
+                  ) : (
+                    "All cards in this session were reviewed or removed."
+                  )}
                 </p>
               </div>
 
@@ -356,14 +363,20 @@ export function ReviewModal({
                     Retry {missedCards.length} Missed
                   </button>
                 )}
-                <button
-                  type="button"
-                  onClick={() => resetSession(shuffle(fullDeck))}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--elevated)] px-4 py-2 text-xs font-medium text-[var(--text)] hover:border-[#534377] cursor-pointer"
-                >
-                  Shuffle &amp; Restart
-                </button>
+                {fullDeck.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => resetSession(shuffle(fullDeck))}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--elevated)] px-4 py-2 text-xs font-medium text-[var(--text)] hover:border-[#534377] cursor-pointer"
+                  >
+                    Shuffle &amp; Restart
+                  </button>
+                )}
               </div>
+            </div>
+          ) : activeDeck.length === 0 ? (
+            <div className="py-10 text-center text-sm text-[var(--muted)]">
+              No vocabulary items available in this deck yet.
             </div>
           ) : currentCard ? (
             <div className="space-y-4">
@@ -373,7 +386,7 @@ export function ReviewModal({
                   Card {index + 1} of {activeDeck.length}
                 </span>
                 <span className="font-mono text-[#4ADE80]">
-                  Score: {correctCount}/{index}
+                  Score: {correctCount}/{answeredCount}
                 </span>
               </div>
               <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--elevated)]">

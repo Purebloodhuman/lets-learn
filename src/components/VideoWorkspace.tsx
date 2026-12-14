@@ -42,6 +42,9 @@ interface VideoWorkspaceProps {
   sourceLang: SourceLanguage;
   cefrLevel: CefrLevel;
   initialTimeMs?: number;
+  sessionModelName?: string;
+  sessionIncludeBurmese?: boolean;
+  isModalOpen?: boolean;
   settings: AppSettings;
   savedItems: SavedVocabItem[];
   savedIds: Set<string>;
@@ -71,6 +74,9 @@ export function VideoWorkspace({
   sourceLang,
   cefrLevel,
   initialTimeMs,
+  sessionModelName,
+  sessionIncludeBurmese,
+  isModalOpen = false,
   settings,
   savedItems,
   savedIds,
@@ -98,6 +104,8 @@ export function VideoWorkspace({
   const lastLookupRef = useRef<{ word: string; cue: SubtitleCue } | null>(null);
 
   const isYouTube = mediaSource.kind === "youtube";
+  const effectiveModelName = sessionModelName ?? settings.modelName;
+  const effectiveIncludeBurmese = sessionIncludeBurmese ?? settings.includeBurmese;
   const videoTitle =
     mediaSource.kind === "youtube"
       ? mediaSource.title
@@ -141,8 +149,8 @@ export function VideoWorkspace({
     sourceLang,
     cefrLevel,
     apiKey: settings.apiKey,
-    modelName: settings.modelName,
-    includeBurmese: settings.includeBurmese,
+    modelName: effectiveModelName,
+    includeBurmese: effectiveIncludeBurmese,
   });
 
   // Restore saved resume timestamp once when opening a cached session
@@ -305,9 +313,10 @@ export function VideoWorkspace({
     }
   }, [activeCue, cues, effectiveTimeMs, jumpToCue, playMedia]);
 
-  // Global keyboard shortcuts (disabled when typing in inputs)
+  // Global keyboard shortcuts (disabled when typing in inputs or when a modal is open)
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
+      if (isModalOpen) return;
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -332,7 +341,7 @@ export function VideoWorkspace({
         handleNextCue();
       } else if (
         (e.key === "d" || e.key === "D") &&
-        (sourceLang !== "en" || settings.includeBurmese)
+        (sourceLang !== "en" || effectiveIncludeBurmese)
       ) {
         e.preventDefault();
         onUpdateSettings({ showDualSubtitles: !settings.showDualSubtitles });
@@ -342,11 +351,12 @@ export function VideoWorkspace({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
+    effectiveIncludeBurmese,
     handleNextCue,
     handlePrevCue,
     handleReplayCue,
+    isModalOpen,
     onUpdateSettings,
-    settings.includeBurmese,
     settings.showDualSubtitles,
     sourceLang,
     togglePlay,
@@ -425,7 +435,7 @@ export function VideoWorkspace({
               <span className="shrink-0 rounded bg-[var(--elevated)] px-1.5 py-0.5 text-[11px] font-semibold uppercase text-[#38BDF8]">
                 {sourceLang} · {cefrLevel}+
               </span>
-              {settings.includeBurmese && (
+              {effectiveIncludeBurmese && (
                 <span className="shrink-0 rounded bg-[#FBBF24]/15 px-1.5 py-0.5 text-[11px] font-semibold text-[#FDE68A]">
                   +MY
                 </span>
@@ -482,7 +492,7 @@ export function VideoWorkspace({
           >
             <KeyRound className="h-3.5 w-3.5 text-[#FB7185]" />
             <span className="hidden md:inline font-mono text-[11px]">
-              {settings.modelName}
+              {effectiveModelName}
             </span>
           </button>
         </div>
@@ -534,12 +544,12 @@ export function VideoWorkspace({
                 activeCue && sourceLang !== "en" ? translations[activeCue.id] : undefined
               }
               burmeseTranslation={
-                activeCue && settings.includeBurmese
+                activeCue && effectiveIncludeBurmese
                   ? burmeseTranslations[activeCue.id]
                   : undefined
               }
               sourceLang={sourceLang}
-              includeBurmese={settings.includeBurmese}
+              includeBurmese={effectiveIncludeBurmese}
               currentTimeMs={currentTimeMs}
               durationMs={durationMs}
               isPlaying={isPlaying}
@@ -582,12 +592,12 @@ export function VideoWorkspace({
                 activeCue && sourceLang !== "en" ? translations[activeCue.id] : undefined
               }
               burmeseTranslation={
-                activeCue && settings.includeBurmese
+                activeCue && effectiveIncludeBurmese
                   ? burmeseTranslations[activeCue.id]
                   : undefined
               }
               sourceLang={sourceLang}
-              includeBurmese={settings.includeBurmese}
+              includeBurmese={effectiveIncludeBurmese}
               currentTimeMs={currentTimeMs}
               durationMs={durationMs}
               isPlaying={isPlaying}
@@ -641,7 +651,7 @@ export function VideoWorkspace({
                 </kbd>{" "}
                 Prev/Next line
               </span>
-              {(sourceLang !== "en" || settings.includeBurmese) && (
+              {(sourceLang !== "en" || effectiveIncludeBurmese) && (
                 <span>
                   <kbd className="rounded bg-[var(--elevated)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--text)]">
                     D
@@ -742,7 +752,7 @@ export function VideoWorkspace({
                 translations={translations}
                 burmeseTranslations={burmeseTranslations}
                 sourceLang={sourceLang}
-                includeBurmese={settings.includeBurmese}
+                includeBurmese={effectiveIncludeBurmese}
                 onJumpToCue={jumpToCue}
                 onSelectVocab={handleSelectVocab}
               />

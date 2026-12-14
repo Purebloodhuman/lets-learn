@@ -56,6 +56,10 @@ interface UploadSetupProps {
     cues: SubtitleCue[];
     sourceLang: SourceLanguage;
     cefrLevel: CefrLevel;
+    initialTimeMs?: number;
+    modelName?: string;
+    includeBurmese?: boolean;
+    preserveGlobalSettings?: boolean;
   }) => void;
 }
 
@@ -707,6 +711,10 @@ export function UploadSetup({
                 cues: cached.cues,
                 sourceLang: cached.sourceLang,
                 cefrLevel: cached.cefrLevel,
+                initialTimeMs: cached.lastTimeMs,
+                modelName: cached.modelName,
+                includeBurmese: Boolean(cached.includeBurmese),
+                preserveGlobalSettings: true,
               });
             }}
           />

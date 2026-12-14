@@ -76,7 +76,18 @@ export async function getCachedAnalysis(cacheKey: string): Promise<CachedAnalysi
 
 export async function saveCachedAnalysis(analysis: CachedAnalysis): Promise<void> {
   const db = await getDb();
-  await db.put("analyses", { ...analysis, updatedAt: Date.now() });
+  let lastTimeMs = analysis.lastTimeMs;
+  if (lastTimeMs === undefined) {
+    const existing = await db.get("analyses", analysis.cacheKey);
+    if (existing?.lastTimeMs !== undefined) {
+      lastTimeMs = existing.lastTimeMs;
+    }
+  }
+  await db.put("analyses", {
+    ...analysis,
+    lastTimeMs,
+    updatedAt: Date.now(),
+  });
 }
 
 export async function listRecentAnalyses(limit = 8): Promise<CachedAnalysis[]> {

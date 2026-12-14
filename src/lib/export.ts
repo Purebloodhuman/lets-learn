@@ -1,11 +1,24 @@
 import type { SavedVocabItem } from "./types";
 
-function escapeCsvCell(value: string): string {
-  const safe = value.replace(/\r?\n/g, " ");
+export function escapeCsvCell(value: string): string {
+  let safe = value.replace(/\r?\n/g, " ");
+  // Neutralize spreadsheet formula injection (=, +, -, @, leading tab)
+  if (/^[=+\-@\t]/.test(safe)) {
+    safe = `'${safe}`;
+  }
   if (/[",]/.test(safe)) {
     return `"${safe.replace(/"/g, '""')}"`;
   }
   return safe;
+}
+
+export function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
 }
 
 function triggerDownload(content: string, filename: string, mimeType: string): void {
@@ -75,25 +88,28 @@ export function exportVocabCsv(items: SavedVocabItem[]): void {
  */
 export function exportVocabAnkiTsv(items: SavedVocabItem[]): void {
   const cleanTab = (s: string) => s.replace(/\t/g, " ").replace(/\r?\n/g, "<br>");
+  const esc = (s: string) => escapeHtml(s);
 
   const rows = items.map((item) => {
     const front = [
-      `<b>${item.lemma}</b>`,
-      item.reading ? `<div style="color:#888">${item.reading}</div>` : "",
-      item.sourceSubtitleLine ? `<div style="margin-top:6px;font-size:0.9em">${item.sourceSubtitleLine}</div>` : "",
+      `<b>${esc(item.lemma)}</b>`,
+      item.reading ? `<div style="color:#888">${esc(item.reading)}</div>` : "",
+      item.sourceSubtitleLine
+        ? `<div style="margin-top:6px;font-size:0.9em">${esc(item.sourceSubtitleLine)}</div>`
+        : "",
     ]
       .filter(Boolean)
       .join("");
 
     const back = [
-      `<b>${item.contextualMeaning}</b>`,
-      item.burmeseMeaning ? `<div style="margin-top:4px">${item.burmeseMeaning}</div>` : "",
-      `<div style="color:#888">${item.partOfSpeech} · ${item.cefrLevel}</div>`,
-      item.literalMeaning ? `<div><i>Literal:</i> ${item.literalMeaning}</div>` : "",
-      item.usageNote ? `<div><i>Note:</i> ${item.usageNote}</div>` : "",
-      `<div style="margin-top:6px">${item.exampleSentence.target}${
-        item.exampleSentence.english ? ` — ${item.exampleSentence.english}` : ""
-      }${item.exampleSentence.burmese ? `<br>${item.exampleSentence.burmese}` : ""}</div>`,
+      `<b>${esc(item.contextualMeaning)}</b>`,
+      item.burmeseMeaning ? `<div style="margin-top:4px">${esc(item.burmeseMeaning)}</div>` : "",
+      `<div style="color:#888">${esc(item.partOfSpeech)} · ${esc(item.cefrLevel)}</div>`,
+      item.literalMeaning ? `<div><i>Literal:</i> ${esc(item.literalMeaning)}</div>` : "",
+      item.usageNote ? `<div><i>Note:</i> ${esc(item.usageNote)}</div>` : "",
+      `<div style="margin-top:6px">${esc(item.exampleSentence.target)}${
+        item.exampleSentence.english ? ` — ${esc(item.exampleSentence.english)}` : ""
+      }${item.exampleSentence.burmese ? `<br>${esc(item.exampleSentence.burmese)}` : ""}</div>`,
     ]
       .filter(Boolean)
       .join("");

@@ -124,6 +124,7 @@ launchBtn.addEventListener("click", () => {
       type: "FETCH_YT_CAPTIONS",
       baseUrl: track.baseUrl,
       languageCode: track.languageCode,
+      vssId: track.vssId,
     },
     (res) => {
       if (chrome.runtime.lastError || !res || res.error || !res.cues?.length) {

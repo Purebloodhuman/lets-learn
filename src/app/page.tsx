@@ -26,12 +26,15 @@ import type {
 } from "@/lib/types";
 
 interface ActiveSession {
+  sessionId: number;
   mediaSource: MediaSource;
   srtText: string;
   cues: SubtitleCue[];
   sourceLang: SourceLanguage;
   cefrLevel: CefrLevel;
   initialTimeMs?: number;
+  modelName?: string;
+  includeBurmese?: boolean;
 }
 
 export default function HomePage() {
@@ -45,6 +48,7 @@ export default function HomePage() {
     useState<ExtensionYouTubePayload | null>(null);
 
   const settingsRef = useRef<AppSettings>(DEFAULT_SETTINGS);
+  const sessionSeqRef = useRef<number>(1);
 
   const [reviewState, setReviewState] = useState<{
     open: boolean;
@@ -82,7 +86,12 @@ export default function HomePage() {
   // Listen for companion browser extension messages (Option A bridge)
   useEffect(() => {
     function onMessage(event: MessageEvent) {
-      if (event.source !== window || !event.data || typeof event.data !== "object") {
+      if (
+        event.source !== window ||
+        event.origin !== window.location.origin ||
+        !event.data ||
+        typeof event.data !== "object"
+      ) {
         return;
       }
 
@@ -102,7 +111,10 @@ export default function HomePage() {
         if (!p.videoId || !Array.isArray(p.cues) || p.cues.length === 0) return;
 
         // Acknowledge receipt so the extension can clear its temporary session store
-        window.postMessage({ type: "LETS_LEARN_YT_IMPORT_ACK", videoId: p.videoId }, "*");
+        window.postMessage(
+          { type: "LETS_LEARN_YT_IMPORT_ACK", videoId: p.videoId },
+          window.location.origin
+        );
 
         // Sync Burmese & CEFR preferences if specified by extension popup
         const patch: Partial<AppSettings> = {};
@@ -124,6 +136,7 @@ export default function HomePage() {
           // Auto-launch straight into the YouTube learning workspace!
           setPendingYouTubeImport(null);
           setSession({
+            sessionId: sessionSeqRef.current++,
             mediaSource: {
               kind: "youtube",
               videoId: p.videoId,
@@ -145,7 +158,7 @@ export default function HomePage() {
 
     window.addEventListener("message", onMessage);
     // Tell the extension bridge we're mounted and ready for any queued handoff
-    window.postMessage({ type: "LETS_LEARN_APP_READY" }, "*");
+    window.postMessage({ type: "LETS_LEARN_APP_READY" }, window.location.origin);
 
     return () => window.removeEventListener("message", onMessage);
   }, []);
@@ -171,18 +184,13 @@ export default function HomePage() {
       return `"${cached.videoTitle}" was cached before 1-click resume was added. Load its video & .srt once more and it will open in 1 click next time (your cached AI results are still reused!).`;
     }
 
-    // Align settings with cached session (model + Burmese toggle) so cache key matches 100%
-    const nextSettings: AppSettings = {
-      ...settingsRef.current,
-      modelName: cached.modelName || settingsRef.current.modelName,
-      includeBurmese: Boolean(cached.includeBurmese),
-    };
-    settingsRef.current = nextSettings;
-    saveSettings(nextSettings);
-    setSettings(nextSettings);
+    // Scope modelName and includeBurmese to this cached session without overwriting global settings
+    const cachedModelName = cached.modelName || settingsRef.current.modelName;
+    const cachedIncludeBurmese = Boolean(cached.includeBurmese);
 
     if (cached.sourceKind === "youtube" && cached.youtubeVideoId) {
       setSession({
+        sessionId: sessionSeqRef.current++,
         mediaSource: {
           kind: "youtube",
           videoId: cached.youtubeVideoId,
@@ -196,6 +204,8 @@ export default function HomePage() {
         sourceLang: cached.sourceLang,
         cefrLevel: cached.cefrLevel,
         initialTimeMs: cached.lastTimeMs,
+        modelName: cachedModelName,
+        includeBurmese: cachedIncludeBurmese,
       });
       return null;
     }
@@ -206,6 +216,7 @@ export default function HomePage() {
         return "NEEDS_LOCAL_VIDEO";
       }
       setSession({
+        sessionId: sessionSeqRef.current++,
         mediaSource: {
           kind: "local",
           videoFile: storedFile,
@@ -215,6 +226,8 @@ export default function HomePage() {
         sourceLang: cached.sourceLang,
         cefrLevel: cached.cefrLevel,
         initialTimeMs: cached.lastTimeMs,
+        modelName: cachedModelName,
+        includeBurmese: cachedIncludeBurmese,
       });
       return null;
     }
@@ -230,12 +243,16 @@ export default function HomePage() {
     <>
       {session ? (
         <VideoWorkspace
+          key={session.sessionId}
           mediaSource={session.mediaSource}
           srtText={session.srtText}
           cues={session.cues}
           sourceLang={session.sourceLang}
           cefrLevel={session.cefrLevel}
           initialTimeMs={session.initialTimeMs}
+          sessionModelName={session.modelName}
+          sessionIncludeBurmese={session.includeBurmese}
+          isModalOpen={settingsModalOpen || reviewState.open}
           settings={settings}
           savedItems={savedItems}
           savedIds={savedIds}
@@ -292,9 +309,21 @@ export default function HomePage() {
           onOpenCachedSession={handleOpenCachedSession}
           onClearPendingImport={() => setPendingYouTubeImport(null)}
           onStartSession={(next) => {
-            updateSettings({ defaultCefrLevel: next.cefrLevel });
+            if (!next.preserveGlobalSettings) {
+              updateSettings({ defaultCefrLevel: next.cefrLevel });
+            }
             setPendingYouTubeImport(null);
-            setSession(next);
+            setSession({
+              sessionId: sessionSeqRef.current++,
+              mediaSource: next.mediaSource,
+              srtText: next.srtText,
+              cues: next.cues,
+              sourceLang: next.sourceLang,
+              cefrLevel: next.cefrLevel,
+              initialTimeMs: next.initialTimeMs,
+              modelName: next.modelName,
+              includeBurmese: next.includeBurmese,
+            });
           }}
         />
       )}
@@ -305,9 +334,15 @@ export default function HomePage() {
         apiKey={settings.apiKey}
         modelName={settings.modelName}
         includeBurmese={settings.includeBurmese}
-        onSave={(apiKey, modelName, includeBurmese) =>
-          updateSettings({ apiKey, modelName, includeBurmese })
-        }
+        onSave={(apiKey, modelName, includeBurmese) => {
+          updateSettings({ apiKey, modelName, includeBurmese });
+          // If user explicitly changed model/Burmese inside Settings while watching a cached video, clear the session override so the new preference takes effect
+          setSession((prev) =>
+            prev
+              ? { ...prev, modelName: undefined, includeBurmese: undefined }
+              : prev
+          );
+        }}
         onClose={() => setSettingsModalOpen(false)}
       />
 

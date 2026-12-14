@@ -38,6 +38,7 @@
       askMainWorld("LETS_LEARN_YT_FETCH_TRACK", "LETS_LEARN_YT_TRACK_RESULT", {
         baseUrl: msg.baseUrl,
         languageCode: msg.languageCode,
+        vssId: msg.vssId,
       }).then(sendResponse);
       return true;
     }
@@ -76,7 +77,7 @@
       const fetched = await askMainWorld(
         "LETS_LEARN_YT_FETCH_TRACK",
         "LETS_LEARN_YT_TRACK_RESULT",
-        { baseUrl: best.baseUrl, languageCode: best.languageCode }
+        { baseUrl: best.baseUrl, languageCode: best.languageCode, vssId: best.vssId }
       );
       if (!fetched || fetched.error || !fetched.cues?.length) {
         alert(fetched?.error || "Failed to fetch captions.");
@@ -136,10 +137,21 @@
     actionsBar.appendChild(btn);
   }
 
+  let scheduledCheck = null;
+  function scheduleEnsureButton() {
+    if (!window.location.pathname.startsWith("/watch")) return;
+    if (document.getElementById(BTN_ID)) return;
+    if (scheduledCheck !== null) return;
+    scheduledCheck = setTimeout(() => {
+      scheduledCheck = null;
+      ensureButton();
+    }, 250);
+  }
+
   window.addEventListener("yt-navigate-finish", () => {
     setTimeout(ensureButton, 600);
   });
-  const observer = new MutationObserver(() => ensureButton());
+  const observer = new MutationObserver(scheduleEnsureButton);
   observer.observe(document.documentElement, { childList: true, subtree: true });
   setTimeout(ensureButton, 1000);
 })();

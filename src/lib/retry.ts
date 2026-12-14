@@ -27,6 +27,7 @@ export interface RetryOptions {
   baseDelayMs?: number;
   maxDelayMs?: number;
   timeoutMs?: number;
+  shouldRetry?: (error: ApiError) => boolean;
   onRetry?: (info: {
     attempt: number;
     maxAttempts: number;
@@ -217,6 +218,7 @@ export async function withRetry<T>(
     baseDelayMs = 1000,
     maxDelayMs = 15_000,
     timeoutMs,
+    shouldRetry,
     onRetry,
   } = options;
 
@@ -259,7 +261,9 @@ export async function withRetry<T>(
       const classified = classifyError(err);
       lastError = classified;
 
-      if (!classified.retryable || attempt >= maxAttempts) {
+      const canRetry =
+        classified.retryable && (shouldRetry ? shouldRetry(classified) : true);
+      if (!canRetry || attempt >= maxAttempts) {
         throw classified;
       }
 

@@ -275,7 +275,7 @@
     });
   }
 
-  function triggerPlayerCaptionLoad(languageCode) {
+  function triggerPlayerCaptionLoad(languageCode, vssId) {
     try {
       const mp = document.getElementById("movie_player");
       if (mp) {
@@ -283,7 +283,8 @@
           mp.loadModule("captions");
         }
         if (typeof mp.setOption === "function" && languageCode) {
-          mp.setOption("captions", "track", { languageCode });
+          const trackOpt = vssId ? { languageCode, vss_id: vssId } : { languageCode };
+          mp.setOption("captions", "track", trackOpt);
         }
       }
       // If CC button is currently off, click it once so YouTube fetches timedtext with its live pot token
@@ -315,6 +316,7 @@
         return {
           baseUrl: t.baseUrl,
           languageCode: t.languageCode || "",
+          vssId: t.vssId || "",
           supportedLang: mapLangCode(t.languageCode),
           name: label,
           isAuto,
@@ -326,6 +328,46 @@
       title: vd.title || document.title.replace(/\s*-\s*YouTube$/, ""),
       tracks,
     };
+  }
+
+  function extractJsonObjectAfter(source, marker) {
+    const markerIdx = source.indexOf(marker);
+    if (markerIdx === -1) return null;
+    const start = source.indexOf("{", markerIdx + marker.length);
+    if (start === -1) return null;
+
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+
+    for (let i = start; i < source.length; i++) {
+      const ch = source[i];
+      if (inString) {
+        if (escaped) {
+          escaped = false;
+        } else if (ch === "\\") {
+          escaped = true;
+        } else if (ch === '"') {
+          inString = false;
+        }
+        continue;
+      }
+      if (ch === '"') {
+        inString = true;
+      } else if (ch === "{") {
+        depth++;
+      } else if (ch === "}") {
+        depth--;
+        if (depth === 0) {
+          try {
+            return JSON.parse(source.slice(start, i + 1));
+          } catch {
+            return null;
+          }
+        }
+      }
+    }
+    return null;
   }
 
   async function getLiveVideoInfo() {
@@ -357,9 +399,8 @@
     try {
       const res = await origFetch(window.location.href, { credentials: "include" });
       const html = await res.text();
-      const match = html.match(/ytInitialPlayerResponse\s*=\s*(\{.+?\});/s);
-      if (match) {
-        const parsed = JSON.parse(match[1]);
+      const parsed = extractJsonObjectAfter(html, "ytInitialPlayerResponse");
+      if (parsed) {
         const info = extractFromPlayerResponse(parsed, expectedId);
         if (info) return info;
       }
@@ -389,12 +430,12 @@
     return u.href;
   }
 
-  async function fetchTrackCues(baseUrl, languageCode) {
+  async function fetchTrackCues(baseUrl, languageCode, vssId) {
     const videoId = getCurrentVideoId();
     const lowerLang = String(languageCode || "").toLowerCase();
     const shortLang = lowerLang.split("-")[0];
 
-    // 1. Instant hit from our passive fetch/XHR observer
+    // 1. Instant hit from our passive fetch/XHR observer (strictly matching requested language)
     if (videoId) {
       const exactHit =
         (lowerLang && capturedByKey.get(`${videoId}::${lowerLang}`)) ||
@@ -411,7 +452,7 @@
       (perfInfo?.pot ? { pot: perfInfo.pot, potc: perfInfo.potc || "1" } : null);
 
     // 2a. If perf found the exact language track URL, try it directly first
-    if (perfInfo && perfInfo.lang && perfInfo.lang.startsWith(shortLang)) {
+    if (perfInfo && perfInfo.lang && shortLang && perfInfo.lang.startsWith(shortLang)) {
       const cues = await tryFetchUrl(perfInfo.url);
       if (cues.length > 0) return { cues };
     }
@@ -423,20 +464,20 @@
       if (cues.length > 0) return { cues };
     }
 
-    // 4. Ask YouTube's own #movie_player to load this caption track (generates fresh pot token)
+    // 4. Ask YouTube's own #movie_player to load this specific caption track (generates fresh pot token)
     if (videoId) {
       const waiter = waitForCapturedTrack(videoId, shortLang, 3000);
-      triggerPlayerCaptionLoad(languageCode);
+      triggerPlayerCaptionLoad(languageCode, vssId);
       const captured = await waiter;
       if (captured && captured.length > 0) {
         return { cues: captured };
       }
 
-      // Check if YouTube loaded it right before our waiter registered, or populated a fresh pot token
+      // Only accept a late capture that matches the requested language (never silently return a wrong language track!)
       const lateHit =
         (lowerLang && capturedByKey.get(`${videoId}::${lowerLang}`)) ||
         (shortLang && capturedByKey.get(`${videoId}::${shortLang}`)) ||
-        capturedByKey.get(`${videoId}::latest`);
+        (!shortLang ? capturedByKey.get(`${videoId}::latest`) : null);
       if (lateHit && lateHit.cues.length > 0) {
         return { cues: lateHit.cues };
       }
@@ -454,19 +495,19 @@
 
     return {
       error:
-        "Could not capture captions yet. Refresh this YouTube tab once (so the extension hooks YouTube's caption stream), turn CC on, and click Open in Let's Learn again.",
+        "Could not capture the selected caption track yet. Switch YouTube CC to that language (or refresh the YouTube tab once) and click Open in Let's Learn again.",
     };
   }
 
   window.addEventListener("message", async (event) => {
     if (event.source !== window || !event.data || typeof event.data !== "object") return;
-    const { type, requestId, baseUrl, languageCode } = event.data;
+    const { type, requestId, baseUrl, languageCode, vssId } = event.data;
 
     if (type === "LETS_LEARN_YT_GET_INFO") {
       const result = await getLiveVideoInfo();
       window.postMessage({ type: "LETS_LEARN_YT_INFO_RESULT", requestId, result }, "*");
     } else if (type === "LETS_LEARN_YT_FETCH_TRACK" && baseUrl) {
-      const result = await fetchTrackCues(baseUrl, languageCode);
+      const result = await fetchTrackCues(baseUrl, languageCode, vssId);
       window.postMessage({ type: "LETS_LEARN_YT_TRACK_RESULT", requestId, result }, "*");
     }
   });

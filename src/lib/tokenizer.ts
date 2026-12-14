@@ -84,16 +84,28 @@ function findHighlightSpans(
   return spans;
 }
 
+const segmenterCache = new Map<string, Intl.Segmenter>();
+
+function getWordSegmenter(locale: string): Intl.Segmenter | null {
+  if (typeof Intl === "undefined" || !("Segmenter" in Intl)) return null;
+  let seg = segmenterCache.get(locale);
+  if (!seg) {
+    seg = new Intl.Segmenter(locale, { granularity: "word" });
+    segmenterCache.set(locale, seg);
+  }
+  return seg;
+}
+
 /**
  * Segment unhighlighted plain text into clickable word tokens using Intl.Segmenter
- * (native browser support for English, Chinese, and Japanese word boundaries).
+ * (cached per locale for fast rendering on large transcripts).
  */
 function segmentPlainText(text: string, lang: SourceLanguage): SubtitleSegment[] {
   if (!text) return [];
 
-  if (typeof Intl !== "undefined" && "Segmenter" in Intl) {
-    const locale = lang === "zh" ? "zh-CN" : lang === "ja" ? "ja-JP" : "en-US";
-    const segmenter = new Intl.Segmenter(locale, { granularity: "word" });
+  const locale = lang === "zh" ? "zh-CN" : lang === "ja" ? "ja-JP" : "en-US";
+  const segmenter = getWordSegmenter(locale);
+  if (segmenter) {
     const out: SubtitleSegment[] = [];
     for (const seg of segmenter.segment(text)) {
       out.push({

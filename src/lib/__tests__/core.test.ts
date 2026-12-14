@@ -16,6 +16,7 @@ import {
 import { tokenizeSubtitleLine } from "../tokenizer";
 import { normalizeVocabList } from "../gemini";
 import { buildCacheKey } from "../db";
+import { escapeCsvCell, escapeHtml } from "../export";
 import {
   extractYouTubeVideoId,
   mapYouTubeLangCode,
@@ -355,4 +356,47 @@ test("optional Burmese fields are preserved and separated in cache keys", () => 
   assert.equal(items.length, 1);
   assert.equal(items[0].burmeseMeaning, "အရည်အသွေးလျှော့ပြီး အလွယ်လုပ်သည်");
   assert.equal(items[0].exampleSentence.burmese, "အလွယ်မလုပ်ပါနဲ့။");
+});
+
+test("parseSrt handles whitespace-only separators, simultaneous cues, and overlapping cues", () => {
+  const raw = `1\n00:00:01,000 --> 00:00:05,000\nFirst speaker long line\n   \n2\n00:00:01,020 --> 00:00:03,000\nSimultaneous sign\n\n3\n00:00:03,000 --> 00:00:04,000\nSecond speaker overlap\n\n4\n00:00:06,000 --> 00:00:08,000\nThird line\n`;
+  const cues = parseSrt(raw);
+  assert.equal(cues.length, 3);
+  assert.equal(cues[0].text, "First speaker long line / Simultaneous sign");
+  assert.ok(cues[0].endMs < cues[1].startMs);
+  assert.equal(findActiveCueIndex(cues, 2000), 0);
+  assert.equal(findActiveCueIndex(cues, 3500), 1);
+  assert.equal(findActiveCueIndex(cues, 7000), 2);
+});
+
+test("export escaping neutralizes HTML/XSS and spreadsheet formula injection", () => {
+  assert.equal(
+    escapeHtml('<script>alert("x")</script> & 1 < 2'),
+    "&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt; &amp; 1 &lt; 2"
+  );
+  assert.equal(escapeCsvCell("=SUM(A1:A2)"), "'=SUM(A1:A2)");
+  assert.equal(escapeCsvCell("+cmd|'/C calc'!A0"), "'+cmd|'/C calc'!A0");
+  assert.equal(escapeCsvCell('normal, "quoted"'), '"normal, ""quoted"""');
+});
+
+test("withRetry respects shouldRetry predicate to prevent nested retry storms", async () => {
+  let calls = 0;
+  await assert.rejects(
+    withRetry(
+      async () => {
+        calls++;
+        throw new ApiError("Rate limited", {
+          status: 429,
+          retryable: true,
+          code: "RATE_LIMITED",
+        });
+      },
+      {
+        maxAttempts: 3,
+        baseDelayMs: 5,
+        shouldRetry: (err) => err.code === "INVALID_JSON",
+      }
+    )
+  );
+  assert.equal(calls, 1);
 });

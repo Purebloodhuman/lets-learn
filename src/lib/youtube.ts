@@ -116,16 +116,29 @@ export function parseYouTubeJson3(raw: unknown): SubtitleCue[] {
 
   extracted.sort((a, b) => a.startMs - b.startMs);
 
-  // Clamp overlaps so findActiveCueIndex binary search always matches cleanly
-  for (let i = 0; i < extracted.length - 1; i++) {
-    const cur = extracted[i];
-    const next = extracted[i + 1];
-    if (cur.endMs > next.startMs) {
-      cur.endMs = Math.max(cur.startMs + 200, next.startMs - 10);
+  // Merge simultaneous lines (within 50ms) and clamp overlaps so binary search always matches cleanly
+  const merged: Array<{ startMs: number; endMs: number; text: string }> = [];
+  for (const item of extracted) {
+    const prev = merged[merged.length - 1];
+    if (prev && Math.abs(item.startMs - prev.startMs) <= 50) {
+      if (!prev.text.includes(item.text)) {
+        prev.text = `${prev.text} ${item.text}`;
+      }
+      prev.endMs = Math.max(prev.endMs, item.endMs);
+    } else {
+      merged.push({ ...item });
     }
   }
 
-  return extracted.map((c, idx) => ({
+  for (let i = 0; i < merged.length - 1; i++) {
+    const cur = merged[i];
+    const next = merged[i + 1];
+    if (cur.endMs >= next.startMs) {
+      cur.endMs = Math.max(cur.startMs, next.startMs - 1);
+    }
+  }
+
+  return merged.map((c, idx) => ({
     id: idx + 1,
     startMs: c.startMs,
     endMs: c.endMs,
