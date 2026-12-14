@@ -7,6 +7,7 @@ import {
   Layers,
   ListChecks,
   RotateCcw,
+  Trash2,
   Volume2,
   X,
   XCircle,
@@ -43,6 +44,7 @@ interface ReviewModalProps {
   videoVocab: VocabEntry[];
   videoSourceLang?: SourceLanguage;
   onRecordSavedResult: (id: string, knewIt: boolean) => void;
+  onDeleteCard?: (id: string, isSavedDeck: boolean) => void;
   onClose: () => void;
 }
 
@@ -62,6 +64,7 @@ export function ReviewModal({
   videoVocab,
   videoSourceLang = "en",
   onRecordSavedResult,
+  onDeleteCard,
   onClose,
 }: ReviewModalProps) {
   const [scope, setScope] = useState<"saved" | "video">(
@@ -194,6 +197,28 @@ export function ReviewModal({
   function handleSelectQuizOption(choice: string) {
     if (selectedChoice !== null || !currentCard) return;
     setSelectedChoice(choice);
+  }
+
+  function handleDeleteCurrentCard(e: React.MouseEvent) {
+    e.stopPropagation();
+    if (!currentCard) return;
+    const deletedId = currentCard.id;
+    const remainingCount = activeDeck.length - 1;
+
+    if (deckSubset) {
+      setDeckSubset((prev) => (prev ? prev.filter((c) => c.id !== deletedId) : null));
+    }
+    setMissedCards((prev) => prev.filter((c) => c.id !== deletedId));
+    setFlipped(false);
+    setSelectedChoice(null);
+
+    if (remainingCount <= 0) {
+      setIndex(0);
+    } else if (index >= remainingCount) {
+      setIndex(remainingCount - 1);
+    }
+
+    onDeleteCard?.(deletedId, currentCard.isSavedDeck);
   }
 
   return (
@@ -375,19 +400,32 @@ export function ReviewModal({
                       >
                         {currentCard.partOfSpeech} · {currentCard.cefrLevel}
                       </span>
-                      {ttsAvailable && (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            speakText(currentCard.lemma, currentCard.sourceLang);
-                          }}
-                          className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--card)] px-2.5 py-1 text-xs text-[#38BDF8] hover:border-[#38BDF8]/50 cursor-pointer"
-                        >
-                          <Volume2 className="h-3.5 w-3.5" />
-                          Listen
-                        </button>
-                      )}
+                      <div className="flex items-center gap-1.5">
+                        {ttsAvailable && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              speakText(currentCard.lemma, currentCard.sourceLang);
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--card)] px-2.5 py-1 text-xs text-[#38BDF8] hover:border-[#38BDF8]/50 cursor-pointer"
+                          >
+                            <Volume2 className="h-3.5 w-3.5" />
+                            Listen
+                          </button>
+                        )}
+                        {onDeleteCard && (
+                          <button
+                            type="button"
+                            onClick={handleDeleteCurrentCard}
+                            title="Delete unwanted card"
+                            className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--card)] px-2 py-1 text-xs text-[var(--muted)] transition-colors hover:border-[#FB7185]/60 hover:text-[#FB7185] cursor-pointer"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            Delete
+                          </button>
+                        )}
+                      </div>
                     </div>
 
                     <div className="my-5 text-center">
@@ -457,7 +495,18 @@ export function ReviewModal({
               ) : (
                 /* QUIZ MODE */
                 <div className="space-y-4">
-                  <div className="rounded-2xl border border-[var(--border)] bg-[var(--elevated)] p-5 text-center">
+                  <div className="relative rounded-2xl border border-[var(--border)] bg-[var(--elevated)] p-5 text-center">
+                    {onDeleteCard && (
+                      <button
+                        type="button"
+                        onClick={handleDeleteCurrentCard}
+                        title="Delete unwanted card"
+                        className="absolute right-3 top-3 inline-flex items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--card)] px-2 py-1 text-xs text-[var(--muted)] transition-colors hover:border-[#FB7185]/60 hover:text-[#FB7185] cursor-pointer"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        Delete
+                      </button>
+                    )}
                     <div className="mb-2 flex items-center justify-center gap-2">
                       <span className="text-xl font-bold text-[var(--text)]">
                         {currentCard.lemma}

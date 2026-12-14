@@ -551,6 +551,17 @@ export function useAnalysisQueue({
     [apiKey, cefrLevel, includeBurmese, modelName, persistCache, sourceLang]
   );
 
+  const removeVocab = useCallback(
+    async (vocabId: string) => {
+      const next = vocabRef.current.filter((v) => v.id !== vocabId);
+      if (next.length === vocabRef.current.length) return;
+      vocabRef.current = next;
+      setVocabulary(next);
+      await persistCache();
+    },
+    [persistCache]
+  );
+
   // Map cueId -> VocabEntry[] for O(1) lookup during video playback
   const vocabByCueId = useMemo(() => {
     const map = new Map<number, VocabEntry[]>();
@@ -589,5 +600,6 @@ export function useAnalysisQueue({
     progress,
     retryFailedChunks,
     lookupWord,
+    removeVocab,
   };
 }

@@ -56,7 +56,11 @@ interface VideoWorkspaceProps {
   ) => void;
   onRemoveSaved: (id: string) => void;
   onOpenSettings: () => void;
-  onOpenReview: (scope: "saved" | "video", videoVocab: VocabEntry[]) => void;
+  onOpenReview: (
+    scope: "saved" | "video",
+    videoVocab: VocabEntry[],
+    onRemoveVideoVocab: (id: string) => void
+  ) => void;
   onBackToSetup: () => void;
 }
 
@@ -125,6 +129,7 @@ export function VideoWorkspace({
     progress,
     retryFailedChunks,
     lookupWord,
+    removeVocab,
   } = useAnalysisQueue({
     srtText,
     cues,
@@ -222,6 +227,14 @@ export function VideoWorkspace({
       void videoRef.current.play();
     }
   }, [isYouTube]);
+
+  const handleRemoveVideoVocab = useCallback(
+    (vocabId: string) => {
+      void removeVocab(vocabId);
+      setSelectedVocab((cur) => (cur?.id === vocabId ? null : cur));
+    },
+    [removeVocab]
+  );
 
   const seekMs = useCallback(
     (ms: number) => {
@@ -453,7 +466,7 @@ export function VideoWorkspace({
 
           <button
             type="button"
-            onClick={() => onOpenReview("video", vocabulary)}
+            onClick={() => onOpenReview("video", vocabulary, handleRemoveVideoVocab)}
             disabled={vocabulary.length === 0 && savedItems.length === 0}
             className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--primary)] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[var(--primary-hover)] disabled:opacity-40 cursor-pointer"
           >
@@ -747,7 +760,9 @@ export function VideoWorkspace({
                   setActiveTab("details");
                   if (matchingCue) jumpToCue(matchingCue);
                 }}
-                onOpenReview={(scope) => onOpenReview(scope, vocabulary)}
+                onOpenReview={(scope) =>
+                  onOpenReview(scope, vocabulary, handleRemoveVideoVocab)
+                }
                 videoVocabCount={vocabulary.length}
               />
             )}

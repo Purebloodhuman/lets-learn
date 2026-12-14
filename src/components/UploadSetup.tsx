@@ -37,11 +37,13 @@ import type { MediaSource } from "./VideoWorkspace";
 interface UploadSetupProps {
   apiKeySet: boolean;
   modelName: string;
+  cefrLevel: CefrLevel;
   includeBurmese: boolean;
   extensionConnected: boolean;
   pendingYouTubeImport: ExtensionYouTubePayload | null;
   recentAnalyses: CachedAnalysis[];
   savedVocabCount: number;
+  onChangeCefrLevel: (level: CefrLevel) => void;
   onToggleBurmese: () => void;
   onOpenSettings: () => void;
   onOpenReview: () => void;
@@ -60,11 +62,13 @@ interface UploadSetupProps {
 export function UploadSetup({
   apiKeySet,
   modelName,
+  cefrLevel,
   includeBurmese,
   extensionConnected,
   pendingYouTubeImport,
   recentAnalyses,
   savedVocabCount,
+  onChangeCefrLevel,
   onToggleBurmese,
   onOpenSettings,
   onOpenReview,
@@ -89,9 +93,6 @@ export function UploadSetup({
     pendingYouTubeImport?.sourceLang ?? "ja"
   );
   const [detectedLang, setDetectedLang] = useState<SourceLanguage | null>(null);
-  const [cefrLevel, setCefrLevel] = useState<CefrLevel>(
-    pendingYouTubeImport?.cefrLevel ?? "B1"
-  );
   const [error, setError] = useState<string | null>(null);
   const [openingCacheKey, setOpeningCacheKey] = useState<string | null>(null);
   const [cacheNotice, setCacheNotice] = useState<string | null>(null);
@@ -108,10 +109,10 @@ export function UploadSetup({
     setYtUrlInput(`https://www.youtube.com/watch?v=${pendingYouTubeImport.videoId}`);
     setSourceLang(pendingYouTubeImport.sourceLang);
     if (pendingYouTubeImport.cefrLevel) {
-      setCefrLevel(pendingYouTubeImport.cefrLevel);
+      onChangeCefrLevel(pendingYouTubeImport.cefrLevel);
     }
     setError(null);
-  }, [pendingYouTubeImport]);
+  }, [onChangeCefrLevel, pendingYouTubeImport]);
 
   async function handleSrtFile(file: File) {
     setError(null);
@@ -610,7 +611,7 @@ export function UploadSetup({
                   <button
                     key={opt.level}
                     type="button"
-                    onClick={() => setCefrLevel(opt.level)}
+                    onClick={() => onChangeCefrLevel(opt.level)}
                     className={`rounded-xl border px-3 py-2 text-left transition-colors cursor-pointer ${
                       active
                         ? "border-[#38BDF8] bg-[#38BDF8]/15"

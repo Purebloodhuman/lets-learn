@@ -36,6 +36,7 @@ interface ActiveSession {
 
 export default function HomePage() {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
   const [session, setSession] = useState<ActiveSession | null>(null);
   const [recentAnalyses, setRecentAnalyses] = useState<CachedAnalysis[]>([]);
@@ -47,9 +48,11 @@ export default function HomePage() {
 
   const [reviewState, setReviewState] = useState<{
     open: boolean;
+    sessionKey: number;
     scope: "saved" | "video";
     videoVocab: VocabEntry[];
-  }>({ open: false, scope: "saved", videoVocab: [] });
+  }>({ open: false, sessionKey: 0, scope: "saved", videoVocab: [] });
+  const removeVideoVocabRef = useRef<((id: string) => void) | null>(null);
 
   const {
     items: savedItems,
@@ -72,6 +75,7 @@ export default function HomePage() {
     const loaded = loadSettings();
     settingsRef.current = loaded;
     setSettings(loaded);
+    setSettingsLoaded(true);
     void refreshRecent();
   }, [refreshRecent]);
 
@@ -100,9 +104,16 @@ export default function HomePage() {
         // Acknowledge receipt so the extension can clear its temporary session store
         window.postMessage({ type: "LETS_LEARN_YT_IMPORT_ACK", videoId: p.videoId }, "*");
 
-        // Sync Burmese preference if specified by extension popup
+        // Sync Burmese & CEFR preferences if specified by extension popup
+        const patch: Partial<AppSettings> = {};
         if (typeof p.includeBurmese === "boolean") {
-          const updated = { ...settingsRef.current, includeBurmese: p.includeBurmese };
+          patch.includeBurmese = p.includeBurmese;
+        }
+        if (p.cefrLevel) {
+          patch.defaultCefrLevel = p.cefrLevel;
+        }
+        if (Object.keys(patch).length > 0) {
+          const updated = { ...settingsRef.current, ...patch };
           settingsRef.current = updated;
           saveSettings(updated);
           setSettings(updated);
@@ -122,7 +133,7 @@ export default function HomePage() {
             srtText: serializeCuesForHash(p.videoId, p.cues),
             cues: p.cues,
             sourceLang: p.sourceLang,
-            cefrLevel: p.cefrLevel ?? "B1",
+            cefrLevel: p.cefrLevel ?? currentSettings.defaultCefrLevel,
           });
         } else {
           // Hold imported video & prompt user to set their Gemini API key first
@@ -211,6 +222,10 @@ export default function HomePage() {
     return "Could not determine video source for this cached entry.";
   }
 
+  if (!settingsLoaded) {
+    return <div className="min-h-screen bg-[var(--bg)]" />;
+  }
+
   return (
     <>
       {session ? (
@@ -232,9 +247,15 @@ export default function HomePage() {
             void removeSaved(id);
           }}
           onOpenSettings={() => setSettingsModalOpen(true)}
-          onOpenReview={(scope, videoVocab) =>
-            setReviewState({ open: true, scope, videoVocab })
-          }
+          onOpenReview={(scope, videoVocab, onRemoveVideoVocab) => {
+            removeVideoVocabRef.current = onRemoveVideoVocab;
+            setReviewState((prev) => ({
+              open: true,
+              sessionKey: prev.sessionKey + 1,
+              scope,
+              videoVocab,
+            }));
+          }}
           onBackToSetup={() => {
             setSession(null);
             setPendingYouTubeImport(null);
@@ -245,24 +266,33 @@ export default function HomePage() {
         <UploadSetup
           apiKeySet={Boolean(settings.apiKey.trim())}
           modelName={settings.modelName}
+          cefrLevel={settings.defaultCefrLevel}
           includeBurmese={settings.includeBurmese}
           extensionConnected={extensionConnected}
           pendingYouTubeImport={pendingYouTubeImport}
           recentAnalyses={recentAnalyses}
           savedVocabCount={savedItems.length}
+          onChangeCefrLevel={(level) => updateSettings({ defaultCefrLevel: level })}
           onToggleBurmese={() =>
             updateSettings({ includeBurmese: !settings.includeBurmese })
           }
           onOpenSettings={() => setSettingsModalOpen(true)}
-          onOpenReview={() =>
-            setReviewState({ open: true, scope: "saved", videoVocab: [] })
-          }
+          onOpenReview={() => {
+            removeVideoVocabRef.current = null;
+            setReviewState((prev) => ({
+              open: true,
+              sessionKey: prev.sessionKey + 1,
+              scope: "saved",
+              videoVocab: [],
+            }));
+          }}
           onDeleteCache={(key) => {
             void handleDeleteCache(key);
           }}
           onOpenCachedSession={handleOpenCachedSession}
           onClearPendingImport={() => setPendingYouTubeImport(null)}
           onStartSession={(next) => {
+            updateSettings({ defaultCefrLevel: next.cefrLevel });
             setPendingYouTubeImport(null);
             setSession(next);
           }}
@@ -282,7 +312,7 @@ export default function HomePage() {
       />
 
       <ReviewModal
-        key={`review-${reviewState.open}-${reviewState.scope}-${reviewState.videoVocab.length}`}
+        key={`review-${reviewState.sessionKey}`}
         isOpen={reviewState.open}
         initialScope={reviewState.scope}
         savedItems={savedItems}
@@ -290,6 +320,17 @@ export default function HomePage() {
         videoSourceLang={session?.sourceLang}
         onRecordSavedResult={(id, knewIt) => {
           void recordReviewResult(id, knewIt);
+        }}
+        onDeleteCard={(id, isSavedDeck) => {
+          if (isSavedDeck) {
+            void removeSaved(id);
+          } else {
+            removeVideoVocabRef.current?.(id);
+            setReviewState((prev) => ({
+              ...prev,
+              videoVocab: prev.videoVocab.filter((v) => v.id !== id),
+            }));
+          }
         }}
         onClose={() => setReviewState((s) => ({ ...s, open: false }))}
       />

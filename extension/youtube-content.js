@@ -37,6 +37,7 @@
     if (msg?.type === "FETCH_YT_CAPTIONS" && msg.baseUrl) {
       askMainWorld("LETS_LEARN_YT_FETCH_TRACK", "LETS_LEARN_YT_TRACK_RESULT", {
         baseUrl: msg.baseUrl,
+        languageCode: msg.languageCode,
       }).then(sendResponse);
       return true;
     }
@@ -75,7 +76,7 @@
       const fetched = await askMainWorld(
         "LETS_LEARN_YT_FETCH_TRACK",
         "LETS_LEARN_YT_TRACK_RESULT",
-        { baseUrl: best.baseUrl }
+        { baseUrl: best.baseUrl, languageCode: best.languageCode }
       );
       if (!fetched || fetched.error || !fetched.cues?.length) {
         alert(fetched?.error || "Failed to fetch captions.");

@@ -227,6 +227,7 @@ export interface ChunkState {
 export interface AppSettings {
   apiKey: string;
   modelName: string;
+  defaultCefrLevel: CefrLevel;
   includeBurmese: boolean;
   autoPauseOnClick: boolean;
   showDualSubtitles: boolean;

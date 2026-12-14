@@ -120,7 +120,11 @@ launchBtn.addEventListener("click", () => {
 
   chrome.tabs.sendMessage(
     activeTabId,
-    { type: "FETCH_YT_CAPTIONS", baseUrl: track.baseUrl },
+    {
+      type: "FETCH_YT_CAPTIONS",
+      baseUrl: track.baseUrl,
+      languageCode: track.languageCode,
+    },
     (res) => {
       if (chrome.runtime.lastError || !res || res.error || !res.cues?.length) {
         launchBtn.disabled = false;
