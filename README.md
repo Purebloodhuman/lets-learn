@@ -6,6 +6,7 @@
 [![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-v4-06B6D4?logo=tailwindcss&logoColor=white)](https://tailwindcss.com/)
 [![Gemini API](https://img.shields.io/badge/Gemini_API-@google%2Fgenai-E11D48?logo=google&logoColor=white)](https://ai.google.dev/)
 [![Chrome Extension](https://img.shields.io/badge/Extension-Manifest_V3-38BDF8?logo=googlechrome&logoColor=white)](./extension)
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](./LICENSE)
 
 Turn any **YouTube video** or **local video + `.srt` subtitle file** into an interactive language-immersion workspace. Learn **English, Chinese (`中文`), and Japanese (`日本語`)** with **Gemini-powered contextual highlights**, optional **Burmese (`မြန်မာ`)** bilingual explanations, pronunciation TTS, synced transcripts, and keyboard-driven flashcard & quiz sprints — all styled in the **Sakura Cinema** dark theme.
 
@@ -22,6 +23,7 @@ Turn any **YouTube video** or **local video + `.srt` subtitle file** into an int
 - [Project Structure](#project-structure)
 - [Privacy & Security](#privacy--security)
 - [Scripts & Testing](#scripts--testing)
+- [License](#license)
 
 ---
 
@@ -233,3 +235,11 @@ npm run build
 # Start production server
 npm start
 ```
+
+---
+
+## License
+
+This project is licensed under the **GNU General Public License v3.0 (GPL-3.0)** — see the [LICENSE](./LICENSE) file for full details.
+
+You are free to use, study, share, and modify this software, provided that any distributed modifications or derivative works are also released under GPL-3.0.
