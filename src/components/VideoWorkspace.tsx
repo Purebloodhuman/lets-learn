@@ -105,7 +105,11 @@ export function VideoWorkspace({
 
   const [lookingUpWord, setLookingUpWord] = useState<string | null>(null);
   const [lookupError, setLookupError] = useState<string | null>(null);
-  const lastLookupRef = useRef<{ word: string; cue: SubtitleCue } | null>(null);
+  const lastLookupRef = useRef<{
+    word: string;
+    cue: SubtitleCue;
+    exactSelection?: boolean;
+  } | null>(null);
 
   const isYouTube = mediaSource.kind === "youtube";
   const effectiveModelName = sessionModelName ?? settings.modelName;
@@ -410,11 +414,19 @@ export function VideoWorkspace({
   );
 
   const handleLookupWord = useCallback(
-    async (word: string, cue: SubtitleCue) => {
+    async (
+      word: string,
+      cue: SubtitleCue,
+      options?: { exactSelection?: boolean }
+    ) => {
       if (settings.autoPauseOnClick) {
         pauseMedia();
       }
-      lastLookupRef.current = { word, cue };
+      lastLookupRef.current = {
+        word,
+        cue,
+        exactSelection: options?.exactSelection,
+      };
       setSelectedCue(cue);
       setActiveTab("details");
       setLookupError(null);
@@ -425,7 +437,7 @@ export function VideoWorkspace({
       const nextCue = idx >= 0 && idx + 1 < cues.length ? cues[idx + 1] : null;
 
       try {
-        const result = await lookupWord(word, cue, prevCue, nextCue);
+        const result = await lookupWord(word, cue, prevCue, nextCue, options);
         setSelectedVocab(result);
       } catch (err) {
         setLookupError(
@@ -437,6 +449,12 @@ export function VideoWorkspace({
     },
     [cues, lookupWord, pauseMedia, settings.autoPauseOnClick]
   );
+
+  const handlePauseForSelection = useCallback(() => {
+    if (settings.autoPauseOnClick) {
+      pauseMedia();
+    }
+  }, [pauseMedia, settings.autoPauseOnClick]);
 
   function handleCycleFontSize() {
     const order: Array<"sm" | "md" | "lg"> = ["sm", "md", "lg"];
@@ -613,6 +631,7 @@ export function VideoWorkspace({
               onCycleFontSize={handleCycleFontSize}
               onSelectVocab={handleSelectVocab}
               onLookupWord={handleLookupWord}
+              onPauseForSelection={handlePauseForSelection}
             />
           ) : (
             <VideoPlayer
@@ -660,6 +679,7 @@ export function VideoWorkspace({
               onCycleFontSize={handleCycleFontSize}
               onSelectVocab={handleSelectVocab}
               onLookupWord={handleLookupWord}
+              onPauseForSelection={handlePauseForSelection}
             />
           )}
 
@@ -692,6 +712,12 @@ export function VideoWorkspace({
                   Dual sub
                 </span>
               )}
+              <span>
+                <kbd className="rounded bg-[var(--elevated)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--text)]">
+                  Drag sub
+                </kbd>{" "}
+                Custom translate
+              </span>
             </div>
             <div className="flex items-center gap-3">
               <span className="inline-flex items-center gap-1">
@@ -762,7 +788,11 @@ export function VideoWorkspace({
                   lastLookupRef.current
                     ? () => {
                         const last = lastLookupRef.current;
-                        if (last) void handleLookupWord(last.word, last.cue);
+                        if (last) {
+                          void handleLookupWord(last.word, last.cue, {
+                            exactSelection: last.exactSelection,
+                          });
+                        }
                       }
                     : undefined
                 }
@@ -788,6 +818,7 @@ export function VideoWorkspace({
                 includeBurmese={effectiveIncludeBurmese}
                 onJumpToCue={jumpToCue}
                 onSelectVocab={handleSelectVocab}
+                onLookupWord={handleLookupWord}
               />
             )}
 

@@ -518,6 +518,7 @@ export async function lookupSingleWord(params: {
   sourceLang: SourceLanguage;
   cefrLevel: CefrLevel;
   includeBurmese?: boolean;
+  exactSelection?: boolean;
 }): Promise<VocabEntry> {
   const {
     apiKey,
@@ -529,6 +530,7 @@ export async function lookupSingleWord(params: {
     sourceLang,
     cefrLevel,
     includeBurmese = false,
+    exactSelection = false,
   } = params;
   const model = resolveModelName(params.modelName);
   const ai = new GoogleGenAI({ apiKey });
@@ -545,7 +547,20 @@ export async function lookupSingleWord(params: {
     ? `\n- Also provide 'burmeseMeaning' and 'exampleSentence.burmese' in natural Unicode Burmese (မြန်မာဘာသာ) matching the tone and register of the video dialogue.`
     : "";
 
-  const prompt = `You are a ${LANG_NAME[sourceLang]} language tutor. A ${cefrLevel} learner clicked on the word/segment "${word}" inside a video subtitle.
+  const prompt = exactSelection
+    ? `You are a ${LANG_NAME[sourceLang]} language tutor. A ${cefrLevel} learner manually highlighted the exact selection "${word}" inside a video subtitle.
+
+Context:
+${contextLines}
+
+Instructions:
+- Translate and explain THIS EXACT highlighted text "${word}" as used in this line clearly in English. Do NOT expand or shrink it to a different word or phrase.
+- Set 'cueIds' to [${cueId}].
+- Set 'surfaceForm' to "${word}" verbatim.
+- Set 'lemma' to the natural dictionary/base form of "${word}" (or "${word}" itself if it is a multi-word phrase or single character).
+- Provide 'reading' as ${READING_INSTRUCTION[sourceLang]}.
+- Provide a clear contextual English meaning, usage note if helpful (including a brief breakdown if "${word}" is a multi-word phrase or character inside a compound), and a natural example sentence.${burmeseLookupNote}`
+    : `You are a ${LANG_NAME[sourceLang]} language tutor. A ${cefrLevel} learner clicked on the word/segment "${word}" inside a video subtitle.
 
 Context:
 ${contextLines}
@@ -589,9 +604,11 @@ Instructions:
         });
       }
 
-      // Ensure cueId is attached
+      // Ensure cueId is attached, and preserve exact user-highlighted text when requested
       parsed.cueIds = [cueId];
-      if (!parsed.surfaceForm) parsed.surfaceForm = word;
+      if (exactSelection || !parsed.surfaceForm) {
+        parsed.surfaceForm = word;
+      }
 
       const normalized = normalizeVocabList([parsed], new Set([cueId]), cefrLevel, {
         sourceLang,

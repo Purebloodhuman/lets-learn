@@ -1,7 +1,7 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Search, Sparkles } from "lucide-react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Search, Sparkles, X } from "lucide-react";
 import { formatTime } from "@/lib/srt";
 import { tokenizeSubtitleLine } from "@/lib/tokenizer";
 import type { SourceLanguage, SubtitleCue, VocabEntry } from "@/lib/types";
@@ -16,6 +16,31 @@ interface TranscriptTabProps {
   includeBurmese: boolean;
   onJumpToCue: (cue: SubtitleCue) => void;
   onSelectVocab: (vocab: VocabEntry, cue: SubtitleCue) => void;
+  onLookupWord: (
+    word: string,
+    cue: SubtitleCue,
+    options?: { exactSelection?: boolean }
+  ) => void;
+}
+
+function hasNonEmptySelection(): boolean {
+  if (typeof window === "undefined") return false;
+  const sel = window.getSelection();
+  return Boolean(sel && !sel.isCollapsed && sel.toString().trim().length > 0);
+}
+
+function findCueIdFromNode(node: Node | null): number | null {
+  let el: HTMLElement | null =
+    node instanceof HTMLElement ? node : node?.parentElement ?? null;
+  while (el) {
+    const raw = el.getAttribute("data-cue-id");
+    if (raw !== null) {
+      const parsed = Number(raw);
+      return Number.isFinite(parsed) ? parsed : null;
+    }
+    el = el.parentElement;
+  }
+  return null;
 }
 
 export const TranscriptTab = React.memo(function TranscriptTab({
@@ -28,11 +53,126 @@ export const TranscriptTab = React.memo(function TranscriptTab({
   includeBurmese,
   onJumpToCue,
   onSelectVocab,
+  onLookupWord,
 }: TranscriptTabProps) {
   const [query, setQuery] = useState("");
   const [onlyHighlighted, setOnlyHighlighted] = useState(false);
   const [autoScroll, setAutoScroll] = useState(true);
+  const [selectedSpan, setSelectedSpan] = useState<{
+    text: string;
+    cue: SubtitleCue;
+  } | null>(null);
   const activeRowRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const isDraggingRef = useRef(false);
+
+  const cuesById = useMemo(() => {
+    const map = new Map<number, SubtitleCue>();
+    for (const c of cues) map.set(c.id, c);
+    return map;
+  }, [cues]);
+
+  const captureTranscriptSelection = useCallback(() => {
+    if (typeof window === "undefined" || !listRef.current) return;
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
+      setSelectedSpan(null);
+      return;
+    }
+    if (
+      !sel.anchorNode ||
+      !sel.focusNode ||
+      !listRef.current.contains(sel.anchorNode) ||
+      !listRef.current.contains(sel.focusNode)
+    ) {
+      setSelectedSpan(null);
+      return;
+    }
+    const text = sel.toString().replace(/\s+/g, " ").trim();
+    if (!text || text.length > 120 || !/[\p{L}\p{N}]/u.test(text)) {
+      setSelectedSpan(null);
+      return;
+    }
+    const cueId =
+      findCueIdFromNode(sel.anchorNode) ?? findCueIdFromNode(sel.focusNode);
+    const cue = cueId !== null ? cuesById.get(cueId) : undefined;
+    if (!cue) {
+      setSelectedSpan(null);
+      return;
+    }
+    setSelectedSpan({ text, cue });
+  }, [cuesById]);
+
+  const clearTranscriptSelection = useCallback(() => {
+    setSelectedSpan(null);
+    if (typeof window !== "undefined") {
+      window.getSelection()?.removeAllRanges();
+    }
+  }, []);
+
+  useEffect(() => {
+    function handlePointerRelease() {
+      if (!isDraggingRef.current) return;
+      isDraggingRef.current = false;
+      requestAnimationFrame(() => {
+        captureTranscriptSelection();
+      });
+    }
+    window.addEventListener("mouseup", handlePointerRelease);
+    window.addEventListener("touchend", handlePointerRelease);
+    window.addEventListener("touchcancel", handlePointerRelease);
+    return () => {
+      window.removeEventListener("mouseup", handlePointerRelease);
+      window.removeEventListener("touchend", handlePointerRelease);
+      window.removeEventListener("touchcancel", handlePointerRelease);
+    };
+  }, [captureTranscriptSelection]);
+
+  useEffect(() => {
+    function onSelectionChange() {
+      if (isDraggingRef.current) return;
+      if (typeof window === "undefined" || !listRef.current) return;
+      const sel = window.getSelection();
+      if (
+        !sel ||
+        sel.isCollapsed ||
+        !sel.anchorNode ||
+        !sel.focusNode ||
+        !listRef.current.contains(sel.anchorNode) ||
+        !listRef.current.contains(sel.focusNode)
+      ) {
+        setSelectedSpan(null);
+      }
+    }
+    document.addEventListener("selectionchange", onSelectionChange);
+    return () => document.removeEventListener("selectionchange", onSelectionChange);
+  }, []);
+
+  useEffect(() => {
+    if (!selectedSpan) return;
+    function onKeyDown(e: KeyboardEvent) {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.key === "Enter") {
+        e.preventDefault();
+        const { text, cue } = selectedSpan!;
+        clearTranscriptSelection();
+        onLookupWord(text, cue, { exactSelection: true });
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        clearTranscriptSelection();
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [clearTranscriptSelection, onLookupWord, selectedSpan]);
 
   useEffect(() => {
     if (autoScroll && activeRowRef.current) {
@@ -80,7 +220,7 @@ export const TranscriptTab = React.memo(function TranscriptTab({
   ]);
 
   return (
-    <div className="flex h-full flex-col gap-2.5">
+    <div className="relative flex h-full flex-col gap-2.5">
       {/* Search & Filter Row */}
       <div className="space-y-2">
         <div className="relative">
@@ -118,8 +258,47 @@ export const TranscriptTab = React.memo(function TranscriptTab({
         </div>
       </div>
 
+      {/* Floating Custom Selection Translate Bar (bottom overlay so the list never shifts under your cursor) */}
+      {selectedSpan && (
+        <div className="pointer-events-auto absolute inset-x-1 bottom-1 z-20 flex items-center justify-between gap-2 rounded-xl border border-[var(--primary)]/60 bg-[#1A1525]/96 px-3 py-2 text-xs shadow-xl shadow-black/50 backdrop-blur-md">
+          <button
+            type="button"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => {
+              const { text, cue } = selectedSpan;
+              clearTranscriptSelection();
+              onLookupWord(text, cue, { exactSelection: true });
+            }}
+            className="inline-flex min-w-0 flex-1 items-center gap-1.5 text-left font-semibold text-[#FFE4E6] hover:text-white cursor-pointer"
+          >
+            <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#FB7185]" />
+            <span className="truncate">
+              Translate &ldquo;{selectedSpan.text}&rdquo;
+            </span>
+          </button>
+          <button
+            type="button"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={clearTranscriptSelection}
+            title="Clear selection"
+            className="rounded p-0.5 text-[var(--muted)] hover:text-white cursor-pointer"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
       {/* Scrollable Cue List */}
-      <div className="flex-1 space-y-1.5 overflow-y-auto pr-1">
+      <div
+        ref={listRef}
+        onMouseDown={() => {
+          isDraggingRef.current = true;
+        }}
+        onTouchStart={() => {
+          isDraggingRef.current = true;
+        }}
+        className="flex-1 space-y-1.5 overflow-y-auto pr-1"
+      >
         {tokenizedRows.length === 0 ? (
           <p className="py-8 text-center text-xs text-[var(--muted)]">
             No matching subtitle lines.
@@ -153,25 +332,41 @@ export const TranscriptTab = React.memo(function TranscriptTab({
                   )}
                 </div>
 
-                <div className="leading-relaxed text-[var(--text)]">
+                <div
+                  data-cue-id={cue.id}
+                  className="select-text leading-relaxed text-[var(--text)] selection:bg-[#E11D48]/60 selection:text-white"
+                >
                   {segments.map((seg, i) =>
                     seg.vocab ? (
-                      <button
+                      <span
                         key={i}
-                        type="button"
-                        onClick={() => onSelectVocab(seg.vocab!, cue)}
-                        className={`mx-0.5 rounded px-1 py-0.5 font-semibold cursor-pointer ${
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => {
+                          if (hasNonEmptySelection()) return;
+                          onSelectVocab(seg.vocab!, cue);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            onSelectVocab(seg.vocab!, cue);
+                          }
+                        }}
+                        className={`mx-0.5 inline rounded px-1 py-0.5 font-semibold cursor-pointer ${
                           seg.vocab.category === "idiom"
                             ? "bg-[#FB7185]/22 text-[#FFE4E6] underline decoration-[#FB7185]"
                             : "bg-[#38BDF8]/20 text-[#E0F2FE] underline decoration-[#38BDF8]"
                         }`}
                       >
                         {seg.text}
-                      </button>
+                      </span>
                     ) : (
                       <span
                         key={i}
-                        onClick={() => onJumpToCue(cue)}
+                        onClick={() => {
+                          if (hasNonEmptySelection()) return;
+                          onJumpToCue(cue);
+                        }}
                         className="cursor-pointer"
                       >
                         {seg.text}

@@ -537,7 +537,8 @@ export function useAnalysisQueue({
       word: string,
       cue: SubtitleCue,
       prevCue?: SubtitleCue | null,
-      nextCue?: SubtitleCue | null
+      nextCue?: SubtitleCue | null,
+      options?: { exactSelection?: boolean }
     ): Promise<VocabEntry> => {
       if (!apiKey.trim()) {
         throw new ApiError("Please configure your Gemini API key in Settings first.", {
@@ -567,6 +568,7 @@ export function useAnalysisQueue({
               cefrLevel,
               modelName,
               includeBurmese,
+              exactSelection: Boolean(options?.exactSelection),
             }),
           });
         } catch (err) {

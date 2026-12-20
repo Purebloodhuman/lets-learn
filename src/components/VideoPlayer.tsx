@@ -53,7 +53,12 @@ interface VideoPlayerProps {
   onToggleBlurDual: () => void;
   onCycleFontSize: () => void;
   onSelectVocab: (vocab: VocabEntry, cue: SubtitleCue) => void;
-  onLookupWord: (word: string, cue: SubtitleCue) => void;
+  onLookupWord: (
+    word: string,
+    cue: SubtitleCue,
+    options?: { exactSelection?: boolean }
+  ) => void;
+  onPauseForSelection?: () => void;
 }
 
 export function VideoPlayer({
@@ -88,6 +93,7 @@ export function VideoPlayer({
   onCycleFontSize,
   onSelectVocab,
   onLookupWord,
+  onPauseForSelection,
 }: VideoPlayerProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [speed, setSpeed] = useState(1.0);
@@ -163,6 +169,7 @@ export function VideoPlayer({
             lookingUpWord={lookingUpWord}
             onSelectVocab={onSelectVocab}
             onLookupWord={onLookupWord}
+            onPauseForSelection={onPauseForSelection}
           />
         </div>
       </div>

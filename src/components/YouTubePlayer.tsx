@@ -8,9 +8,12 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
+  Maximize2,
+  Minimize2,
   Pause,
   Play,
   RotateCcw,
+  SlidersHorizontal,
   Subtitles,
   Type,
   Volume2,
@@ -40,6 +43,8 @@ interface YTPlayerInstance {
   mute: () => void;
   unMute: () => void;
   isMuted: () => boolean;
+  getVolume?: () => number;
+  setVolume?: (volume: number) => void;
   destroy: () => void;
 }
 
@@ -52,7 +57,7 @@ declare global {
           videoId: string;
           width?: string | number;
           height?: string | number;
-          playerVars?: Record<string, string | number>;
+          playerVars?: Record<string, string | number | undefined>;
           events?: {
             onReady?: (ev: { target: YTPlayerInstance }) => void;
             onStateChange?: (ev: { data: number; target: YTPlayerInstance }) => void;
@@ -128,7 +133,12 @@ interface YouTubePlayerProps {
   onToggleBlurDual: () => void;
   onCycleFontSize: () => void;
   onSelectVocab: (vocab: VocabEntry, cue: SubtitleCue) => void;
-  onLookupWord: (word: string, cue: SubtitleCue) => void;
+  onLookupWord: (
+    word: string,
+    cue: SubtitleCue,
+    options?: { exactSelection?: boolean }
+  ) => void;
+  onPauseForSelection?: () => void;
 }
 
 export const YouTubePlayer = React.forwardRef<YouTubePlayerHandle, YouTubePlayerProps>(
@@ -165,18 +175,48 @@ export const YouTubePlayer = React.forwardRef<YouTubePlayerHandle, YouTubePlayer
       onCycleFontSize,
       onSelectVocab,
       onLookupWord,
+      onPauseForSelection,
     },
     ref
   ) {
+    const cinemaRef = useRef<HTMLDivElement>(null);
     const mountRef = useRef<HTMLDivElement>(null);
     const playerRef = useRef<YTPlayerInstance | null>(null);
+    const restoreOnInitRef = useRef<{ timeSec: number; wasPlaying: boolean } | null>(null);
+    const prevVideoIdRef = useRef(videoId);
+    const speedRef = useRef(1.0);
+    const mutedRef = useRef(false);
+
     const [ready, setReady] = useState(false);
     const [speed, setSpeed] = useState(1.0);
     const [muted, setMuted] = useState(false);
+    const [showYtControls, setShowYtControls] = useState(false);
+    const [isFullscreen, setIsFullscreen] = useState(false);
     const [embedError, setEmbedError] = useState<string | null>(null);
+
+    useEffect(() => {
+      speedRef.current = speed;
+    }, [speed]);
+
+    useEffect(() => {
+      mutedRef.current = muted;
+    }, [muted]);
+
+    useEffect(() => {
+      const onFsChange = () => {
+        setIsFullscreen(Boolean(document.fullscreenElement));
+      };
+      document.addEventListener("fullscreenchange", onFsChange);
+      return () => document.removeEventListener("fullscreenchange", onFsChange);
+    }, []);
 
     // Initialize official YouTube IFrame Player
     useEffect(() => {
+      if (prevVideoIdRef.current !== videoId) {
+        prevVideoIdRef.current = videoId;
+        restoreOnInitRef.current = null;
+      }
+
       let disposed = false;
       setReady(false);
       setEmbedError(null);
@@ -196,11 +236,18 @@ export const YouTubePlayer = React.forwardRef<YouTubePlayerHandle, YouTubePlayer
           width: "100%",
           height: "100%",
           playerVars: {
+            controls: showYtControls ? 1 : 0,
+            disablekb: showYtControls ? 0 : 1,
+            fs: showYtControls ? 1 : 0,
             cc_load_policy: 0,
             modestbranding: 1,
             rel: 0,
             iv_load_policy: 3,
             playsinline: 1,
+            mute: 0,
+            enablejsapi: 1,
+            origin:
+              typeof window !== "undefined" ? window.location.origin : undefined,
           },
           events: {
             onReady: (ev) => {
@@ -208,11 +255,65 @@ export const YouTubePlayer = React.forwardRef<YouTubePlayerHandle, YouTubePlayer
               setReady(true);
               const dur = ev.target.getDuration();
               if (dur > 0) onDurationMs(dur * 1000);
+              if (speedRef.current !== 1.0) {
+                ev.target.setPlaybackRate(speedRef.current);
+              }
+              if (mutedRef.current) {
+                ev.target.mute();
+              } else {
+                ev.target.unMute();
+                if (typeof ev.target.getVolume === "function" && ev.target.getVolume() === 0) {
+                  ev.target.setVolume?.(100);
+                }
+              }
+              const restore = restoreOnInitRef.current;
+              if (restore) {
+                restoreOnInitRef.current = null;
+                if (restore.timeSec > 0.5) {
+                  ev.target.seekTo(restore.timeSec, true);
+                  onTimeUpdateMs(restore.timeSec * 1000);
+                }
+                if (restore.wasPlaying) {
+                  if (!mutedRef.current) {
+                    ev.target.unMute();
+                  }
+                  ev.target.playVideo();
+                }
+              }
             },
             onStateChange: (ev) => {
               if (disposed) return;
               const playing = ev.data === 1;
               onPlayStateChange(playing);
+              if (playing && !mutedRef.current) {
+                try {
+                  if (ev.target.isMuted?.()) {
+                    ev.target.unMute();
+                  }
+                  if (
+                    typeof ev.target.getVolume === "function" &&
+                    ev.target.getVolume() === 0
+                  ) {
+                    ev.target.setVolume?.(100);
+                  }
+                } catch {
+                  // Ignore transient player state errors
+                }
+                // If browser policy still forced mute, keep our UI icon accurate
+                setTimeout(() => {
+                  if (disposed) return;
+                  try {
+                    if (!mutedRef.current && ev.target.isMuted?.()) {
+                      ev.target.unMute();
+                      if (ev.target.isMuted?.()) {
+                        setMuted(true);
+                      }
+                    }
+                  } catch {
+                    // Ignore
+                  }
+                }, 200);
+              }
               const t = ev.target.getCurrentTime();
               if (typeof t === "number") onTimeUpdateMs(t * 1000);
               const dur = ev.target.getDuration();
@@ -243,11 +344,11 @@ export const YouTubePlayer = React.forwardRef<YouTubePlayerHandle, YouTubePlayer
         }
         playerRef.current = null;
       };
-    }, [onDurationMs, onPlayStateChange, onTimeUpdateMs, videoId]);
+    }, [onDurationMs, onPlayStateChange, onTimeUpdateMs, showYtControls, videoId]);
 
-    // Poll current time cleanly every 120ms for tight subtitle sync
+    // Poll current time cleanly every 120ms while playing for tight subtitle sync
     useEffect(() => {
-      if (!ready) return;
+      if (!ready || !isPlaying) return;
       const id = setInterval(() => {
         const p = playerRef.current;
         if (!p) return;
@@ -261,12 +362,36 @@ export const YouTubePlayer = React.forwardRef<YouTubePlayerHandle, YouTubePlayer
         }
       }, 120);
       return () => clearInterval(id);
-    }, [onTimeUpdateMs, ready]);
+    }, [isPlaying, onTimeUpdateMs, ready]);
+
+    function playWithAudio(p: YTPlayerInstance) {
+      if (!mutedRef.current) {
+        try {
+          p.unMute();
+          if (typeof p.getVolume === "function" && p.getVolume() === 0) {
+            p.setVolume?.(100);
+          }
+        } catch {
+          // Ignore
+        }
+      }
+      p.playVideo();
+      if (!mutedRef.current) {
+        try {
+          p.unMute();
+        } catch {
+          // Ignore
+        }
+      }
+    }
 
     useImperativeHandle(
       ref,
       () => ({
-        play: () => playerRef.current?.playVideo(),
+        play: () => {
+          const p = playerRef.current;
+          if (p) playWithAudio(p);
+        },
         pause: () => playerRef.current?.pauseVideo(),
         togglePlay: () => {
           const p = playerRef.current;
@@ -274,7 +399,7 @@ export const YouTubePlayer = React.forwardRef<YouTubePlayerHandle, YouTubePlayer
           if (p.getPlayerState() === 1) {
             p.pauseVideo();
           } else {
-            p.playVideo();
+            playWithAudio(p);
           }
         },
         seekMs: (ms: number) => {
@@ -296,13 +421,55 @@ export const YouTubePlayer = React.forwardRef<YouTubePlayerHandle, YouTubePlayer
     function handleToggleMute() {
       const p = playerRef.current;
       if (!p) return;
-      if (muted) {
+      const actuallyMuted = muted || Boolean(p.isMuted?.());
+      if (actuallyMuted) {
         p.unMute();
+        if (typeof p.getVolume === "function" && p.getVolume() === 0) {
+          p.setVolume?.(100);
+        }
         setMuted(false);
       } else {
         p.mute();
         setMuted(true);
       }
+    }
+
+    function handleTogglePlay() {
+      const p = playerRef.current;
+      if (!p) return;
+      if (p.getPlayerState() === 1) {
+        p.pauseVideo();
+      } else {
+        playWithAudio(p);
+      }
+    }
+
+    function handleFullscreen() {
+      const el = cinemaRef.current;
+      if (!el) return;
+      if (document.fullscreenElement) {
+        void document.exitFullscreen();
+      } else {
+        void el.requestFullscreen();
+      }
+    }
+
+    function handleToggleYtControls() {
+      const p = playerRef.current;
+      if (p) {
+        try {
+          restoreOnInitRef.current = {
+            timeSec: p.getCurrentTime() || 0,
+            wasPlaying: p.getPlayerState() === 1,
+          };
+        } catch {
+          restoreOnInitRef.current = {
+            timeSec: currentTimeMs / 1000,
+            wasPlaying: isPlaying,
+          };
+        }
+      }
+      setShowYtControls((prev) => !prev);
     }
 
     const progressPct =
@@ -311,9 +478,30 @@ export const YouTubePlayer = React.forwardRef<YouTubePlayerHandle, YouTubePlayer
     return (
       <div className="flex flex-col gap-3">
         {/* Unified Cinema Frame: YouTube IFrame + Docked Interactive Subtitles */}
-        <div className="overflow-hidden rounded-2xl border border-[var(--border)] bg-[#09070E] shadow-2xl">
-          <div className="relative aspect-video w-full bg-black">
+        <div
+          ref={cinemaRef}
+          className={`flex flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-[#09070E] shadow-2xl ${
+            isFullscreen ? "h-screen w-screen rounded-none border-0" : ""
+          }`}
+        >
+          <div
+            className={`relative w-full bg-black ${
+              isFullscreen ? "min-h-0 flex-1" : "aspect-video"
+            }`}
+          >
             <div ref={mountRef} className="h-full w-full" />
+
+            {/* Clean transparent click shield: prevents YouTube's hover/pause overlay buttons from covering the video and keeps Space/arrow keyboard shortcuts focused in the app */}
+            {!showYtControls && !embedError && (
+              <div
+                onClick={handleTogglePlay}
+                onDoubleClick={handleFullscreen}
+                role="button"
+                tabIndex={-1}
+                aria-label={isPlaying ? "Pause video" : "Play video"}
+                className="absolute inset-0 z-10 cursor-pointer bg-transparent"
+              />
+            )}
 
             {embedError && (
               <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-[#100D16]/95 p-6 text-center">
@@ -333,7 +521,7 @@ export const YouTubePlayer = React.forwardRef<YouTubePlayerHandle, YouTubePlayer
           </div>
 
           {/* Dedicated Interactive Subtitle Dock (never blocked by YouTube's hover bar) */}
-          <div className="min-h-[82px] border-t border-[var(--border)] bg-[#0B0812] px-3 py-3 flex items-center justify-center">
+          <div className="relative z-20 flex min-h-[82px] items-center justify-center border-t border-[var(--border)] bg-[#0B0812] px-3 py-3">
             {activeCue ? (
               <SubtitleOverlay
                 cue={activeCue}
@@ -349,6 +537,7 @@ export const YouTubePlayer = React.forwardRef<YouTubePlayerHandle, YouTubePlayer
                 lookingUpWord={lookingUpWord}
                 onSelectVocab={onSelectVocab}
                 onLookupWord={onLookupWord}
+                onPauseForSelection={onPauseForSelection}
               />
             ) : (
               <p className="text-xs text-[var(--muted)]">
@@ -393,12 +582,7 @@ export const YouTubePlayer = React.forwardRef<YouTubePlayerHandle, YouTubePlayer
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
-                onClick={() => {
-                  const p = playerRef.current;
-                  if (!p) return;
-                  if (isPlaying) p.pauseVideo();
-                  else p.playVideo();
-                }}
+                onClick={handleTogglePlay}
                 title="Play / Pause (Space)"
                 className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--primary)] text-white transition-colors hover:bg-[var(--primary-hover)] cursor-pointer"
               >
@@ -453,6 +637,19 @@ export const YouTubePlayer = React.forwardRef<YouTubePlayerHandle, YouTubePlayer
                 className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--elevated)] text-[var(--muted)] hover:text-[var(--text)] cursor-pointer"
               >
                 {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+              </button>
+
+              <button
+                type="button"
+                onClick={handleFullscreen}
+                title={isFullscreen ? "Exit fullscreen" : "Fullscreen (with interactive subtitles)"}
+                className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--elevated)] text-[var(--muted)] hover:text-[var(--text)] cursor-pointer"
+              >
+                {isFullscreen ? (
+                  <Minimize2 className="h-4 w-4" />
+                ) : (
+                  <Maximize2 className="h-4 w-4" />
+                )}
               </button>
             </div>
 
@@ -517,6 +714,24 @@ export const YouTubePlayer = React.forwardRef<YouTubePlayerHandle, YouTubePlayer
               >
                 <Type className="h-3.5 w-3.5" />
                 <span className="uppercase">{subtitleFontSize}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleToggleYtControls}
+                title={
+                  showYtControls
+                    ? "Hide YouTube's built-in overlay controls (Clean View)"
+                    : "Temporarily show YouTube's native UI (e.g. for video quality settings)"
+                }
+                className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2 text-xs font-medium transition-colors cursor-pointer ${
+                  showYtControls
+                    ? "border-[#FB7185]/60 bg-[#FB7185]/15 text-[#FFE4E6]"
+                    : "border-[var(--border)] bg-[var(--elevated)] text-[var(--muted)] hover:text-[var(--text)]"
+                }`}
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5" />
+                <span>YT UI</span>
               </button>
 
               <div className="inline-flex h-8 items-center overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--elevated)] text-xs">
