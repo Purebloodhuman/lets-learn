@@ -62,7 +62,11 @@ interface VideoWorkspaceProps {
   onOpenReview: (
     scope: "saved" | "video",
     videoVocab: VocabEntry[],
-    onRemoveVideoVocab: (id: string) => void
+    actions: {
+      onRemoveVideoVocab: (id: string) => void;
+      onRestoreVideoVocab: (entry: VocabEntry) => void;
+      onToggleSaveVideoVocab: (vocab: VocabEntry) => void;
+    }
   ) => void;
   onBackToSetup: () => void;
 }
@@ -138,6 +142,7 @@ export function VideoWorkspace({
     retryFailedChunks,
     lookupWord,
     removeVocab,
+    restoreVocab,
   } = useAnalysisQueue({
     srtText,
     cues,
@@ -242,6 +247,34 @@ export function VideoWorkspace({
       setSelectedVocab((cur) => (cur?.id === vocabId ? null : cur));
     },
     [removeVocab]
+  );
+
+  const handleRestoreVideoVocab = useCallback(
+    (entry: VocabEntry) => {
+      void restoreVocab(entry);
+    },
+    [restoreVocab]
+  );
+
+  const handleToggleSaveVideoVocab = useCallback(
+    (vocab: VocabEntry) => {
+      const matchingCue = cues.find((c) => vocab.cueIds.includes(c.id));
+      onToggleSave(vocab, {
+        sourceLang,
+        videoTitle,
+        sourceSubtitleLine: matchingCue?.text || vocab.surfaceForm,
+      });
+    },
+    [cues, onToggleSave, sourceLang, videoTitle]
+  );
+
+  const reviewActions = useMemo(
+    () => ({
+      onRemoveVideoVocab: handleRemoveVideoVocab,
+      onRestoreVideoVocab: handleRestoreVideoVocab,
+      onToggleSaveVideoVocab: handleToggleSaveVideoVocab,
+    }),
+    [handleRemoveVideoVocab, handleRestoreVideoVocab, handleToggleSaveVideoVocab]
   );
 
   const seekMs = useCallback(
@@ -476,7 +509,7 @@ export function VideoWorkspace({
 
           <button
             type="button"
-            onClick={() => onOpenReview("video", vocabulary, handleRemoveVideoVocab)}
+            onClick={() => onOpenReview("video", vocabulary, reviewActions)}
             disabled={vocabulary.length === 0 && savedItems.length === 0}
             className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--primary)] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[var(--primary-hover)] disabled:opacity-40 cursor-pointer"
           >
@@ -771,7 +804,7 @@ export function VideoWorkspace({
                   if (matchingCue) jumpToCue(matchingCue);
                 }}
                 onOpenReview={(scope) =>
-                  onOpenReview(scope, vocabulary, handleRemoveVideoVocab)
+                  onOpenReview(scope, vocabulary, reviewActions)
                 }
                 videoVocabCount={vocabulary.length}
               />

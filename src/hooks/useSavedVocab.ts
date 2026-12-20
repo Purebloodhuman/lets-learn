@@ -80,6 +80,14 @@ export function useSavedVocab() {
     [syncItems]
   );
 
+  const restoreSaved = useCallback(
+    async (item: SavedVocabItem) => {
+      await putSavedVocab(item);
+      syncItems((prev) => [item, ...prev.filter((i) => i.id !== item.id)]);
+    },
+    [syncItems]
+  );
+
   const recordReviewResult = useCallback(
     async (id: string, knewIt: boolean) => {
       const target = itemsRef.current.find((i) => i.id === id);
@@ -111,6 +119,7 @@ export function useSavedVocab() {
     savedIds,
     toggleSave,
     removeSaved,
+    restoreSaved,
     recordReviewResult,
     refresh,
   };

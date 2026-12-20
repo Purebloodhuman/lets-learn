@@ -52,17 +52,22 @@ export default function HomePage() {
 
   const [reviewState, setReviewState] = useState<{
     open: boolean;
-    sessionKey: number;
+    openToken: number;
     scope: "saved" | "video";
     videoVocab: VocabEntry[];
-  }>({ open: false, sessionKey: 0, scope: "saved", videoVocab: [] });
-  const removeVideoVocabRef = useRef<((id: string) => void) | null>(null);
+  }>({ open: false, openToken: 0, scope: "saved", videoVocab: [] });
+  const reviewActionsRef = useRef<{
+    onRemoveVideoVocab: (id: string) => void;
+    onRestoreVideoVocab: (entry: VocabEntry) => void;
+    onToggleSaveVideoVocab: (vocab: VocabEntry) => void;
+  } | null>(null);
 
   const {
     items: savedItems,
     savedIds,
     toggleSave,
     removeSaved,
+    restoreSaved,
     recordReviewResult,
   } = useSavedVocab();
 
@@ -264,11 +269,11 @@ export default function HomePage() {
             void removeSaved(id);
           }}
           onOpenSettings={() => setSettingsModalOpen(true)}
-          onOpenReview={(scope, videoVocab, onRemoveVideoVocab) => {
-            removeVideoVocabRef.current = onRemoveVideoVocab;
+          onOpenReview={(scope, videoVocab, actions) => {
+            reviewActionsRef.current = actions;
             setReviewState((prev) => ({
               open: true,
-              sessionKey: prev.sessionKey + 1,
+              openToken: prev.openToken + 1,
               scope,
               videoVocab,
             }));
@@ -295,10 +300,10 @@ export default function HomePage() {
           }
           onOpenSettings={() => setSettingsModalOpen(true)}
           onOpenReview={() => {
-            removeVideoVocabRef.current = null;
+            reviewActionsRef.current = null;
             setReviewState((prev) => ({
               open: true,
-              sessionKey: prev.sessionKey + 1,
+              openToken: prev.openToken + 1,
               scope: "saved",
               videoVocab: [],
             }));
@@ -347,24 +352,55 @@ export default function HomePage() {
       />
 
       <ReviewModal
-        key={`review-${reviewState.sessionKey}`}
+        key={session ? `review-session-${session.sessionId}` : "review-home"}
         isOpen={reviewState.open}
-        initialScope={reviewState.scope}
+        requestedScope={reviewState.scope}
+        openToken={reviewState.openToken}
         savedItems={savedItems}
+        savedIds={savedIds}
         videoVocab={reviewState.videoVocab}
         videoSourceLang={session?.sourceLang}
         onRecordSavedResult={(id, knewIt) => {
           void recordReviewResult(id, knewIt);
         }}
+        onToggleSaveCard={(vocab) => {
+          if (reviewActionsRef.current) {
+            reviewActionsRef.current.onToggleSaveVideoVocab(vocab);
+          } else {
+            // Saved deck fallback when opened from home screen
+            const existing = savedItems.find((i) => i.id === vocab.id);
+            if (existing) {
+              void removeSaved(existing.id);
+            }
+          }
+        }}
         onDeleteCard={(id, isSavedDeck) => {
           if (isSavedDeck) {
             void removeSaved(id);
           } else {
-            removeVideoVocabRef.current?.(id);
+            reviewActionsRef.current?.onRemoveVideoVocab(id);
             setReviewState((prev) => ({
               ...prev,
               videoVocab: prev.videoVocab.filter((v) => v.id !== id),
             }));
+          }
+        }}
+        onRestoreCard={(card, isSavedDeck, insertAtIndex) => {
+          if (isSavedDeck && card.saved) {
+            void restoreSaved(card.saved);
+          } else if (!isSavedDeck && card.vocab) {
+            const restored = card.vocab;
+            reviewActionsRef.current?.onRestoreVideoVocab(restored);
+            setReviewState((prev) => {
+              if (prev.videoVocab.some((v) => v.id === restored.id)) return prev;
+              const copy = [...prev.videoVocab];
+              const idx =
+                typeof insertAtIndex === "number"
+                  ? Math.max(0, Math.min(insertAtIndex, copy.length))
+                  : 0;
+              copy.splice(idx, 0, restored);
+              return { ...prev, videoVocab: copy };
+            });
           }
         }}
         onClose={() => setReviewState((s) => ({ ...s, open: false }))}

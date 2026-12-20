@@ -633,6 +633,16 @@ export function useAnalysisQueue({
     [persistCache]
   );
 
+  const restoreVocab = useCallback(
+    async (entry: VocabEntry) => {
+      const merged = mergeVocab(vocabRef.current, [entry]);
+      vocabRef.current = merged;
+      setVocabulary(merged);
+      await persistCache();
+    },
+    [persistCache]
+  );
+
   // Map cueId -> VocabEntry[] for O(1) lookup during video playback
   const vocabByCueId = useMemo(() => {
     const map = new Map<number, VocabEntry[]>();
@@ -672,5 +682,6 @@ export function useAnalysisQueue({
     retryFailedChunks,
     lookupWord,
     removeVocab,
+    restoreVocab,
   };
 }
