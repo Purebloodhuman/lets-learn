@@ -12,6 +12,7 @@ import {
   RotateCcw,
   Subtitles,
   Type,
+  Volume1,
   Volume2,
   VolumeX,
 } from "lucide-react";
@@ -20,6 +21,7 @@ import type { SourceLanguage, SubtitleCue, VocabEntry } from "@/lib/types";
 import { SubtitleOverlay } from "./SubtitleOverlay";
 
 const SPEED_OPTIONS = [0.5, 0.75, 1.0, 1.25, 1.5];
+const VOLUME_STORAGE_KEY = "lets-learn-volume";
 
 interface VideoPlayerProps {
   videoUrl?: string;
@@ -96,8 +98,26 @@ export function VideoPlayer({
   onPauseForSelection,
 }: VideoPlayerProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const lastVolumeRef = useRef(100);
   const [speed, setSpeed] = useState(1.0);
   const [muted, setMuted] = useState(false);
+  const [volume, setVolume] = useState(100);
+
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(VOLUME_STORAGE_KEY);
+      if (raw !== null) {
+        const parsed = Math.max(0, Math.min(100, Math.round(Number(raw))));
+        if (Number.isFinite(parsed)) {
+          setVolume(parsed);
+          if (parsed > 0) lastVolumeRef.current = parsed;
+          if (parsed === 0) setMuted(true);
+        }
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
 
   useEffect(() => {
     if (videoRef.current) {
@@ -105,17 +125,61 @@ export function VideoPlayer({
     }
   }, [speed, videoRef]);
 
+  useEffect(() => {
+    if (videoRef.current) {
+      videoRef.current.volume = volume / 100;
+      videoRef.current.muted = muted || volume === 0;
+    }
+  }, [muted, videoRef, videoUrl, volume]);
+
   function handleCycleSpeed() {
     const idx = SPEED_OPTIONS.indexOf(speed);
     const next = SPEED_OPTIONS[(idx + 1) % SPEED_OPTIONS.length];
     setSpeed(next);
   }
 
+  function persistVolume(val: number) {
+    try {
+      window.localStorage.setItem(VOLUME_STORAGE_KEY, String(val));
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  function handleVolumeChange(nextVol: number) {
+    const clamped = Math.max(0, Math.min(100, Math.round(nextVol)));
+    setVolume(clamped);
+    persistVolume(clamped);
+    if (clamped === 0) {
+      setMuted(true);
+    } else {
+      lastVolumeRef.current = clamped;
+      setMuted(false);
+    }
+    if (videoRef.current) {
+      videoRef.current.volume = clamped / 100;
+      videoRef.current.muted = clamped === 0;
+    }
+  }
+
   function handleToggleMute() {
-    if (!videoRef.current) return;
-    const next = !muted;
-    videoRef.current.muted = next;
-    setMuted(next);
+    const actuallyMuted = muted || volume === 0;
+    if (actuallyMuted) {
+      const restoreVol = lastVolumeRef.current > 0 ? lastVolumeRef.current : 100;
+      setVolume(restoreVol);
+      setMuted(false);
+      persistVolume(restoreVol);
+      if (videoRef.current) {
+        videoRef.current.volume = restoreVol / 100;
+        videoRef.current.muted = false;
+      }
+    } else {
+      if (volume > 0) lastVolumeRef.current = volume;
+      setMuted(true);
+      if (videoRef.current) {
+        videoRef.current.muted = true;
+      }
+    }
   }
 
   function handleFullscreen() {
@@ -248,14 +312,35 @@ export function VideoPlayer({
               {speed.toFixed(2).replace(/\.00$/, ".0")}x
             </button>
 
-            <button
-              type="button"
-              onClick={handleToggleMute}
-              title={muted ? "Unmute" : "Mute"}
-              className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--elevated)] text-[var(--muted)] hover:text-[var(--text)] cursor-pointer"
-            >
-              {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
-            </button>
+            <div className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--elevated)] px-2.5">
+              <button
+                type="button"
+                onClick={handleToggleMute}
+                title={muted || volume === 0 ? "Unmute" : "Mute"}
+                className="text-[var(--muted)] transition-colors hover:text-[var(--text)] cursor-pointer"
+              >
+                {muted || volume === 0 ? (
+                  <VolumeX className="h-4 w-4 text-[#FB7185]" />
+                ) : volume <= 50 ? (
+                  <Volume1 className="h-4 w-4" />
+                ) : (
+                  <Volume2 className="h-4 w-4" />
+                )}
+              </button>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                value={muted ? 0 : volume}
+                onChange={(e) => handleVolumeChange(Number(e.target.value))}
+                aria-label="Volume"
+                title={`Volume: ${muted ? 0 : volume}%`}
+                className="h-1.5 w-16 cursor-pointer appearance-none rounded-full bg-[#1A1525] accent-[#E11D48] sm:w-20"
+                style={{
+                  background: `linear-gradient(to right, #E11D48 ${muted ? 0 : volume}%, #1A1525 ${muted ? 0 : volume}%)`,
+                }}
+              />
+            </div>
           </div>
 
           {/* Learning & Subtitle Toggles */}

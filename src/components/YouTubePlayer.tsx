@@ -16,6 +16,7 @@ import {
   SlidersHorizontal,
   Subtitles,
   Type,
+  Volume1,
   Volume2,
   VolumeX,
 } from "lucide-react";
@@ -24,6 +25,7 @@ import type { SourceLanguage, SubtitleCue, VocabEntry } from "@/lib/types";
 import { SubtitleOverlay } from "./SubtitleOverlay";
 
 const SPEED_OPTIONS = [0.5, 0.75, 1.0, 1.25, 1.5];
+const VOLUME_STORAGE_KEY = "lets-learn-volume";
 
 export interface YouTubePlayerHandle {
   play: () => void;
@@ -186,13 +188,36 @@ export const YouTubePlayer = React.forwardRef<YouTubePlayerHandle, YouTubePlayer
     const prevVideoIdRef = useRef(videoId);
     const speedRef = useRef(1.0);
     const mutedRef = useRef(false);
+    const volumeRef = useRef(100);
+    const lastVolumeRef = useRef(100);
 
     const [ready, setReady] = useState(false);
     const [speed, setSpeed] = useState(1.0);
     const [muted, setMuted] = useState(false);
+    const [volume, setVolume] = useState(100);
     const [showYtControls, setShowYtControls] = useState(false);
     const [isFullscreen, setIsFullscreen] = useState(false);
     const [embedError, setEmbedError] = useState<string | null>(null);
+
+    useEffect(() => {
+      try {
+        const raw = window.localStorage.getItem(VOLUME_STORAGE_KEY);
+        if (raw !== null) {
+          const parsed = Math.max(0, Math.min(100, Math.round(Number(raw))));
+          if (Number.isFinite(parsed)) {
+            setVolume(parsed);
+            volumeRef.current = parsed;
+            if (parsed > 0) lastVolumeRef.current = parsed;
+            if (parsed === 0) {
+              setMuted(true);
+              mutedRef.current = true;
+            }
+          }
+        }
+      } catch {
+        // Ignore storage errors
+      }
+    }, []);
 
     useEffect(() => {
       speedRef.current = speed;
@@ -201,6 +226,11 @@ export const YouTubePlayer = React.forwardRef<YouTubePlayerHandle, YouTubePlayer
     useEffect(() => {
       mutedRef.current = muted;
     }, [muted]);
+
+    useEffect(() => {
+      volumeRef.current = volume;
+      if (volume > 0) lastVolumeRef.current = volume;
+    }, [volume]);
 
     useEffect(() => {
       const onFsChange = () => {
@@ -258,13 +288,11 @@ export const YouTubePlayer = React.forwardRef<YouTubePlayerHandle, YouTubePlayer
               if (speedRef.current !== 1.0) {
                 ev.target.setPlaybackRate(speedRef.current);
               }
-              if (mutedRef.current) {
+              if (mutedRef.current || volumeRef.current === 0) {
                 ev.target.mute();
               } else {
                 ev.target.unMute();
-                if (typeof ev.target.getVolume === "function" && ev.target.getVolume() === 0) {
-                  ev.target.setVolume?.(100);
-                }
+                ev.target.setVolume?.(volumeRef.current);
               }
               const restore = restoreOnInitRef.current;
               if (restore) {
@@ -285,17 +313,12 @@ export const YouTubePlayer = React.forwardRef<YouTubePlayerHandle, YouTubePlayer
               if (disposed) return;
               const playing = ev.data === 1;
               onPlayStateChange(playing);
-              if (playing && !mutedRef.current) {
+              if (playing && !mutedRef.current && volumeRef.current > 0) {
                 try {
                   if (ev.target.isMuted?.()) {
                     ev.target.unMute();
                   }
-                  if (
-                    typeof ev.target.getVolume === "function" &&
-                    ev.target.getVolume() === 0
-                  ) {
-                    ev.target.setVolume?.(100);
-                  }
+                  ev.target.setVolume?.(volumeRef.current);
                 } catch {
                   // Ignore transient player state errors
                 }
@@ -303,8 +326,9 @@ export const YouTubePlayer = React.forwardRef<YouTubePlayerHandle, YouTubePlayer
                 setTimeout(() => {
                   if (disposed) return;
                   try {
-                    if (!mutedRef.current && ev.target.isMuted?.()) {
+                    if (!mutedRef.current && volumeRef.current > 0 && ev.target.isMuted?.()) {
                       ev.target.unMute();
+                      ev.target.setVolume?.(volumeRef.current);
                       if (ev.target.isMuted?.()) {
                         setMuted(true);
                       }
@@ -365,20 +389,19 @@ export const YouTubePlayer = React.forwardRef<YouTubePlayerHandle, YouTubePlayer
     }, [isPlaying, onTimeUpdateMs, ready]);
 
     function playWithAudio(p: YTPlayerInstance) {
-      if (!mutedRef.current) {
+      if (!mutedRef.current && volumeRef.current > 0) {
         try {
           p.unMute();
-          if (typeof p.getVolume === "function" && p.getVolume() === 0) {
-            p.setVolume?.(100);
-          }
+          p.setVolume?.(volumeRef.current);
         } catch {
           // Ignore
         }
       }
       p.playVideo();
-      if (!mutedRef.current) {
+      if (!mutedRef.current && volumeRef.current > 0) {
         try {
           p.unMute();
+          p.setVolume?.(volumeRef.current);
         } catch {
           // Ignore
         }
@@ -418,19 +441,52 @@ export const YouTubePlayer = React.forwardRef<YouTubePlayerHandle, YouTubePlayer
       playerRef.current?.setPlaybackRate(next);
     }
 
+    function persistVolume(val: number) {
+      try {
+        window.localStorage.setItem(VOLUME_STORAGE_KEY, String(val));
+      } catch {
+        // Ignore storage errors
+      }
+    }
+
+    function handleVolumeChange(nextVol: number) {
+      const clamped = Math.max(0, Math.min(100, Math.round(nextVol)));
+      setVolume(clamped);
+      volumeRef.current = clamped;
+      persistVolume(clamped);
+
+      const p = playerRef.current;
+      if (clamped === 0) {
+        setMuted(true);
+        mutedRef.current = true;
+        p?.setVolume?.(0);
+        p?.mute();
+      } else {
+        lastVolumeRef.current = clamped;
+        setMuted(false);
+        mutedRef.current = false;
+        p?.unMute();
+        p?.setVolume?.(clamped);
+      }
+    }
+
     function handleToggleMute() {
       const p = playerRef.current;
-      if (!p) return;
-      const actuallyMuted = muted || Boolean(p.isMuted?.());
+      const actuallyMuted = muted || volume === 0 || Boolean(p?.isMuted?.());
       if (actuallyMuted) {
-        p.unMute();
-        if (typeof p.getVolume === "function" && p.getVolume() === 0) {
-          p.setVolume?.(100);
-        }
+        const restoreVol = lastVolumeRef.current > 0 ? lastVolumeRef.current : 100;
+        setVolume(restoreVol);
+        volumeRef.current = restoreVol;
         setMuted(false);
+        mutedRef.current = false;
+        persistVolume(restoreVol);
+        p?.unMute();
+        p?.setVolume?.(restoreVol);
       } else {
-        p.mute();
+        if (volume > 0) lastVolumeRef.current = volume;
         setMuted(true);
+        mutedRef.current = true;
+        p?.mute();
       }
     }
 
@@ -630,14 +686,35 @@ export const YouTubePlayer = React.forwardRef<YouTubePlayerHandle, YouTubePlayer
                 {speed.toFixed(2).replace(/\.00$/, ".0")}x
               </button>
 
-              <button
-                type="button"
-                onClick={handleToggleMute}
-                title={muted ? "Unmute" : "Mute"}
-                className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--elevated)] text-[var(--muted)] hover:text-[var(--text)] cursor-pointer"
-              >
-                {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
-              </button>
+              <div className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--elevated)] px-2.5">
+                <button
+                  type="button"
+                  onClick={handleToggleMute}
+                  title={muted || volume === 0 ? "Unmute" : "Mute"}
+                  className="text-[var(--muted)] transition-colors hover:text-[var(--text)] cursor-pointer"
+                >
+                  {muted || volume === 0 ? (
+                    <VolumeX className="h-4 w-4 text-[#FB7185]" />
+                  ) : volume <= 50 ? (
+                    <Volume1 className="h-4 w-4" />
+                  ) : (
+                    <Volume2 className="h-4 w-4" />
+                  )}
+                </button>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={muted ? 0 : volume}
+                  onChange={(e) => handleVolumeChange(Number(e.target.value))}
+                  aria-label="Volume"
+                  title={`Volume: ${muted ? 0 : volume}%`}
+                  className="h-1.5 w-16 cursor-pointer appearance-none rounded-full bg-[#1A1525] accent-[#E11D48] sm:w-20"
+                  style={{
+                    background: `linear-gradient(to right, #E11D48 ${muted ? 0 : volume}%, #1A1525 ${muted ? 0 : volume}%)`,
+                  }}
+                />
+              </div>
 
               <button
                 type="button"
