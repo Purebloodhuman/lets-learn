@@ -1,4 +1,4 @@
-// Runs on localhost / 127.0.0.1, but only activates on the exact origin configured
+// Runs on localhost / 127.0.0.1 / *.vercel.app, but only activates on the exact origin configured
 // as the user's Let's Learn App URL (default http://localhost:3005).
 // Uses window.location.origin (never "*") and only delivers pending YouTube imports
 // to tabs opened with ?source=extension so unrelated tabs never hijack a handoff.

@@ -6,6 +6,8 @@ import type { CefrLevel, SourceLanguage } from "@/lib/types";
 const VALID_LANGS = new Set<SourceLanguage>(["en", "zh", "ja"]);
 const VALID_CEFR = new Set<CefrLevel>(["A1", "A2", "B1", "B2", "C1", "C2"]);
 
+export const maxDuration = 60;
+
 export async function POST(request: NextRequest) {
   try {
     const apiKey = request.headers.get("x-gemini-api-key")?.trim();
