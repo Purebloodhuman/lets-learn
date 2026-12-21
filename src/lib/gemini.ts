@@ -5,6 +5,7 @@ import {
   getCefrLevelsAtOrAbove,
   isAtOrAboveCefr,
   normalizeLemmaKey,
+  stripHtmlTags,
   type CefrLevel,
   type ChunkAnalysisResult,
   type SourceLanguage,
@@ -239,9 +240,9 @@ export function normalizeVocabList(
   for (const item of rawList) {
     if (!item || typeof item !== "object") continue;
     const obj = item as Record<string, unknown>;
-    const surfaceForm = String(obj.surfaceForm ?? "").trim();
-    const lemma = String(obj.lemma ?? surfaceForm).trim();
-    const contextualMeaning = String(obj.contextualMeaning ?? "").trim();
+    const surfaceForm = stripHtmlTags(String(obj.surfaceForm ?? ""));
+    const lemma = stripHtmlTags(String(obj.lemma ?? surfaceForm));
+    const contextualMeaning = stripHtmlTags(String(obj.contextualMeaning ?? ""));
     if (!surfaceForm || !lemma || !contextualMeaning) continue;
 
     const rawCueIds = Array.isArray(obj.cueIds) ? obj.cueIds : [];
@@ -279,7 +280,12 @@ export function normalizeVocabList(
     const category: "word" | "idiom" = rawCategory === "idiom" ? "idiom" : "word";
 
     const ex = (obj.exampleSentence ?? {}) as Record<string, unknown>;
-    const exTarget = String(ex.target ?? "").trim();
+    const exTarget = stripHtmlTags(String(ex.target ?? ""));
+    const cleanOpt = (v: unknown): string | undefined => {
+      if (!v) return undefined;
+      const cleaned = stripHtmlTags(String(v));
+      return cleaned || undefined;
+    };
 
     byLemma.set(lemmaKey, {
       id: `${langPrefix}::${lemmaKey.replace(/\s+/g, "_")}`,
@@ -287,19 +293,21 @@ export function normalizeVocabList(
       surfaceForm,
       surfaceForms: [surfaceForm],
       lemma,
-      reading: String(obj.reading ?? "").trim(),
-      partOfSpeech: String(obj.partOfSpeech ?? (category === "idiom" ? "expression" : "word")).trim(),
+      reading: stripHtmlTags(String(obj.reading ?? "")),
+      partOfSpeech: stripHtmlTags(
+        String(obj.partOfSpeech ?? (category === "idiom" ? "expression" : "word"))
+      ),
       category,
       cefrLevel,
       contextualMeaning,
-      burmeseMeaning: obj.burmeseMeaning ? String(obj.burmeseMeaning).trim() : undefined,
-      literalMeaning: obj.literalMeaning ? String(obj.literalMeaning).trim() : undefined,
-      usageNote: obj.usageNote ? String(obj.usageNote).trim() : undefined,
+      burmeseMeaning: cleanOpt(obj.burmeseMeaning),
+      literalMeaning: cleanOpt(obj.literalMeaning),
+      usageNote: cleanOpt(obj.usageNote),
       exampleSentence: {
         target: exTarget || surfaceForm,
-        reading: ex.reading ? String(ex.reading).trim() : undefined,
-        english: ex.english ? String(ex.english).trim() : undefined,
-        burmese: ex.burmese ? String(ex.burmese).trim() : undefined,
+        reading: cleanOpt(ex.reading),
+        english: cleanOpt(ex.english),
+        burmese: cleanOpt(ex.burmese),
       },
     });
   }
@@ -411,7 +419,7 @@ Instructions:
 4. Prioritize idioms, phrasal verbs, and multi-word expressions (category: "idiom") alongside key vocabulary words (category: "word").
 5. CRITICAL: 'surfaceForm' MUST be the EXACT verbatim substring from the subtitle cue text so the app can highlight it accurately.
 6. Keep contextualMeaning concise (1–2 sentences) and specific to the dialogue context.
-7. Provide accurate 'reading' as ${READING_INSTRUCTION[sourceLang]}.${burmeseVocabRule}
+7. Provide accurate 'reading' as ${READING_INSTRUCTION[sourceLang]}. Plain text only — never include HTML or XML tags (such as <i>, </i>, <b>, or <br>).${burmeseVocabRule}
 
 Subtitle Cues:
 ${formattedCues}`;
@@ -478,10 +486,10 @@ ${formattedCues}`;
         .map((t) => ({
           cueId: Number(t.cueId),
           englishTranslation: t.englishTranslation
-            ? String(t.englishTranslation).trim()
+            ? stripHtmlTags(String(t.englishTranslation)) || undefined
             : undefined,
           burmeseTranslation: t.burmeseTranslation
-            ? String(t.burmeseTranslation).trim()
+            ? stripHtmlTags(String(t.burmeseTranslation)) || undefined
             : undefined,
         }))
         .filter(
@@ -558,7 +566,7 @@ Instructions:
 - Set 'cueIds' to [${cueId}].
 - Set 'surfaceForm' to "${word}" verbatim.
 - Set 'lemma' to the natural dictionary/base form of "${word}" (or "${word}" itself if it is a multi-word phrase or single character).
-- Provide 'reading' as ${READING_INSTRUCTION[sourceLang]}.
+- Provide 'reading' as ${READING_INSTRUCTION[sourceLang]}. Plain text only — never include HTML or XML tags (such as <i>, </i>, <b>, or <br>).
 - Provide a clear contextual English meaning, usage note if helpful (including a brief breakdown if "${word}" is a multi-word phrase or character inside a compound), and a natural example sentence.${burmeseLookupNote}`
     : `You are a ${LANG_NAME[sourceLang]} language tutor. A ${cefrLevel} learner clicked on the word/segment "${word}" inside a video subtitle.
 
@@ -569,7 +577,7 @@ Instructions:
 - Explain "${word}" (or the natural idiom/phrase immediately containing "${word}" in this line) clearly in English.
 - Set 'cueIds' to [${cueId}].
 - Set 'surfaceForm' to the exact verbatim substring in the current line (usually "${word}", or the full expression if "${word}" is part of a set phrase/idiom).
-- Provide 'reading' as ${READING_INSTRUCTION[sourceLang]}.
+- Provide 'reading' as ${READING_INSTRUCTION[sourceLang]}. Plain text only — never include HTML or XML tags (such as <i>, </i>, <b>, or <br>).
 - Provide a clear contextual English meaning, usage note if helpful, and a natural example sentence.${burmeseLookupNote}`;
 
   return withRetry(

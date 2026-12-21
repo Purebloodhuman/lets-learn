@@ -47,6 +47,7 @@ interface UploadSetupProps {
   onToggleBurmese: () => void;
   onOpenSettings: () => void;
   onOpenReview: () => void;
+  onBackToLanding?: () => void;
   onDeleteCache: (cacheKey: string) => void;
   onOpenCachedSession: (cached: CachedAnalysis) => Promise<string | null>;
   onClearPendingImport: () => void;
@@ -76,6 +77,7 @@ export function UploadSetup({
   onToggleBurmese,
   onOpenSettings,
   onOpenReview,
+  onBackToLanding,
   onDeleteCache,
   onOpenCachedSession,
   onClearPendingImport,
@@ -246,19 +248,26 @@ export function UploadSetup({
     >
       {/* Header */}
       <header className="mb-8 flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--primary)] text-white shadow-lg shadow-[#E11D48]/25">
+        <button
+          type="button"
+          onClick={onBackToLanding}
+          title={onBackToLanding ? "Back to Let's Learn overview" : undefined}
+          className={`flex items-center gap-3 text-left ${
+            onBackToLanding ? "group cursor-pointer" : ""
+          }`}
+        >
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--primary)] text-white shadow-lg shadow-[#E11D48]/25 transition-transform group-hover:scale-[1.03]">
             <Play className="h-5 w-5 fill-current" />
           </div>
           <div>
-            <h1 className="text-xl font-bold tracking-tight text-[var(--text)]">
+            <h1 className="text-xl font-bold tracking-tight text-[var(--text)] group-hover:text-white">
               Let&apos;s Learn
             </h1>
             <p className="text-xs text-[var(--muted)]">
               Interactive language immersion with Gemini-powered subtitles
             </p>
           </div>
-        </div>
+        </button>
 
         <div className="flex flex-wrap items-center gap-2.5">
           {savedVocabCount > 0 && (

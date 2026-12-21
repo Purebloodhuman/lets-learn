@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ApiKeyModal } from "@/components/ApiKeyModal";
+import { LandingPage } from "@/components/LandingPage";
 import { ReviewModal } from "@/components/ReviewModal";
 import { UploadSetup } from "@/components/UploadSetup";
 import { VideoWorkspace, type MediaSource } from "@/components/VideoWorkspace";
@@ -40,6 +41,7 @@ interface ActiveSession {
 export default function HomePage() {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [settingsLoaded, setSettingsLoaded] = useState(false);
+  const [view, setView] = useState<"landing" | "studio">("landing");
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
   const [session, setSession] = useState<ActiveSession | null>(null);
   const [recentAnalyses, setRecentAnalyses] = useState<CachedAnalysis[]>([]);
@@ -84,6 +86,14 @@ export default function HomePage() {
     const loaded = loadSettings();
     settingsRef.current = loaded;
     setSettings(loaded);
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("source") === "extension" || params.get("view") === "studio") {
+        setView("studio");
+      }
+    } catch {
+      // Ignore URL parse errors
+    }
     setSettingsLoaded(true);
     void refreshRecent();
   }, [refreshRecent]);
@@ -137,6 +147,7 @@ export default function HomePage() {
         }
 
         const currentSettings = settingsRef.current;
+        setView("studio");
         if (currentSettings.apiKey.trim()) {
           // Auto-launch straight into the YouTube learning workspace!
           setPendingYouTubeImport(null);
@@ -281,7 +292,26 @@ export default function HomePage() {
           onBackToSetup={() => {
             setSession(null);
             setPendingYouTubeImport(null);
+            setView("studio");
             void refreshRecent();
+          }}
+        />
+      ) : view === "landing" ? (
+        <LandingPage
+          apiKeySet={Boolean(settings.apiKey.trim())}
+          recentAnalyses={recentAnalyses}
+          savedVocabCount={savedItems.length}
+          onEnterStudio={() => {
+            setView("studio");
+            window.scrollTo({ top: 0, behavior: "instant" });
+          }}
+          onOpenSettings={() => setSettingsModalOpen(true)}
+          onResumeLatest={async (cached) => {
+            const err = await handleOpenCachedSession(cached);
+            if (err) {
+              setView("studio");
+              window.scrollTo({ top: 0, behavior: "instant" });
+            }
           }}
         />
       ) : (
@@ -294,6 +324,10 @@ export default function HomePage() {
           pendingYouTubeImport={pendingYouTubeImport}
           recentAnalyses={recentAnalyses}
           savedVocabCount={savedItems.length}
+          onBackToLanding={() => {
+            setView("landing");
+            window.scrollTo({ top: 0, behavior: "instant" });
+          }}
           onChangeCefrLevel={(level) => updateSettings({ defaultCefrLevel: level })}
           onToggleBurmese={() =>
             updateSettings({ includeBurmese: !settings.includeBurmese })

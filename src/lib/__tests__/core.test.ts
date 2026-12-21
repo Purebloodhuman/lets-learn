@@ -22,7 +22,12 @@ import {
   mapYouTubeLangCode,
   parseYouTubeJson3,
 } from "../youtube";
-import { getCefrLevelsAtOrAbove, isAtOrAboveCefr, type VocabEntry } from "../types";
+import {
+  getCefrLevelsAtOrAbove,
+  isAtOrAboveCefr,
+  stripHtmlTags,
+  type VocabEntry,
+} from "../types";
 
 test("parseSrt handles BOM, CRLF, multi-line cues, and HTML tags", () => {
   const raw = `\uFEFF1\r\n00:00:01,200 --> 00:00:04,500\r\n<i>We had to cut corners</i>\r\nto meet the deadline.\r\n\r\n2\r\n00:00:05,000 --> 00:00:08,250\r\n{\\an8}Don't give up!\r\n`;
@@ -399,4 +404,43 @@ test("withRetry respects shouldRetry predicate to prevent nested retry storms", 
     )
   );
   assert.equal(calls, 1);
+});
+
+test("stripHtmlTags and normalizeVocabList remove stray HTML tags without harming math symbols", () => {
+  assert.equal(
+    stripHtmlTags("不同</i>代</i>人</i>有</i>不</i>同</i>的</i>消</i>费</i>观</i>念</i>。"),
+    "不同代人有不同的消费观念。"
+  );
+  assert.equal(stripHtmlTags("<i>hello</i> <b>world</b><br/>x < 5"), "hello world x < 5");
+
+  const items = normalizeVocabList(
+    [
+      {
+        cueIds: [1],
+        surfaceForm: "观念",
+        lemma: "观念",
+        reading: "<i>guān niàn</i>",
+        partOfSpeech: "noun",
+        category: "word",
+        cefrLevel: "B2",
+        contextualMeaning: "<b>Concept</b> or cultural mindset.",
+        exampleSentence: {
+          target: "不同</i>代</i>人</i>有</i>不</i>同</i>的</i>消</i>费</i>观</i>念</i>。",
+          english: "<i>Different generations</i> have different consumption concepts.",
+        },
+      },
+    ],
+    new Set([1]),
+    "B2",
+    { sourceLang: "zh" }
+  );
+
+  assert.equal(items.length, 1);
+  assert.equal(items[0].reading, "guān niàn");
+  assert.equal(items[0].contextualMeaning, "Concept or cultural mindset.");
+  assert.equal(items[0].exampleSentence.target, "不同代人有不同的消费观念。");
+  assert.equal(
+    items[0].exampleSentence.english,
+    "Different generations have different consumption concepts."
+  );
 });

@@ -31,6 +31,50 @@ export function normalizeLemmaKey(lemma: string): string {
     .replace(/\s+/g, " ");
 }
 
+/**
+ * Strips stray HTML/XML tags (such as <i>, </i>, <b>, <br>) that LLMs occasionally
+ * hallucinate inside JSON strings, while preserving math comparisons like "x < 5".
+ */
+export function stripHtmlTags(raw: string): string {
+  if (!raw) return "";
+  return raw
+    .replace(/<br\s*\/?>/gi, " ")
+    .replace(/<\/?[a-zA-Z][a-zA-Z0-9-]*\b[^>]*\/?>/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function sanitizeVocabEntry<T extends VocabEntry>(entry: T): T {
+  const cleanOptional = (val?: string): string | undefined => {
+    if (!val) return undefined;
+    const cleaned = stripHtmlTags(val);
+    return cleaned || undefined;
+  };
+  const cleanSurface = stripHtmlTags(entry.surfaceForm);
+  const cleanForms = entry.surfaceForms
+    ? Array.from(new Set(entry.surfaceForms.map((f) => stripHtmlTags(f)).filter(Boolean)))
+    : undefined;
+
+  return {
+    ...entry,
+    surfaceForm: cleanSurface || entry.surfaceForm,
+    surfaceForms: cleanForms && cleanForms.length > 0 ? cleanForms : undefined,
+    lemma: stripHtmlTags(entry.lemma) || entry.lemma,
+    reading: stripHtmlTags(entry.reading),
+    partOfSpeech: stripHtmlTags(entry.partOfSpeech),
+    contextualMeaning: stripHtmlTags(entry.contextualMeaning),
+    burmeseMeaning: cleanOptional(entry.burmeseMeaning),
+    literalMeaning: cleanOptional(entry.literalMeaning),
+    usageNote: cleanOptional(entry.usageNote),
+    exampleSentence: {
+      target: stripHtmlTags(entry.exampleSentence?.target ?? "") || cleanSurface,
+      reading: cleanOptional(entry.exampleSentence?.reading),
+      english: cleanOptional(entry.exampleSentence?.english),
+      burmese: cleanOptional(entry.exampleSentence?.burmese),
+    },
+  };
+}
+
 export const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
 
 export const PRESET_GEMINI_MODELS = [

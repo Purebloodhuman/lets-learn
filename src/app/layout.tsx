@@ -4,7 +4,7 @@ import "./globals.css";
 export const metadata: Metadata = {
   title: "Let's Learn — Interactive Video Language Learning",
   description:
-    "Learn English, Chinese, and Japanese through your own videos and SRT subtitles with Gemini-powered interactive highlights, contextual meanings, TTS, and flashcards.",
+    "Learn English, Mandarin Chinese, and Japanese from YouTube or local videos with Gemini-powered CEFR+ subtitle highlights, drag-select translation, optional Burmese mode, TTS, and flashcards.",
 };
 
 export default function RootLayout({

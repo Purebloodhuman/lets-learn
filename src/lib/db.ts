@@ -1,5 +1,35 @@
 import { openDB, type DBSchema, type IDBPDatabase } from "idb";
-import type { CachedAnalysis, ReviewStats, SavedVocabItem } from "./types";
+import {
+  sanitizeVocabEntry,
+  stripHtmlTags,
+  type CachedAnalysis,
+  type ReviewStats,
+  type SavedVocabItem,
+} from "./types";
+
+function sanitizeTranslationRecord(
+  record?: Record<number, string>
+): Record<number, string> | undefined {
+  if (!record) return undefined;
+  const cleaned: Record<number, string> = {};
+  for (const [k, v] of Object.entries(record)) {
+    if (typeof v === "string") {
+      cleaned[Number(k)] = stripHtmlTags(v);
+    }
+  }
+  return cleaned;
+}
+
+function sanitizeCachedAnalysis(analysis: CachedAnalysis): CachedAnalysis {
+  return {
+    ...analysis,
+    translations: sanitizeTranslationRecord(analysis.translations) ?? {},
+    burmeseTranslations: sanitizeTranslationRecord(analysis.burmeseTranslations),
+    vocabulary: Array.isArray(analysis.vocabulary)
+      ? analysis.vocabulary.map((v) => sanitizeVocabEntry(v))
+      : [],
+  };
+}
 
 interface StoredVideoBlob {
   cacheKey: string;
@@ -71,7 +101,8 @@ export function buildCacheKey(params: {
 
 export async function getCachedAnalysis(cacheKey: string): Promise<CachedAnalysis | undefined> {
   const db = await getDb();
-  return db.get("analyses", cacheKey);
+  const found = await db.get("analyses", cacheKey);
+  return found ? sanitizeCachedAnalysis(found) : undefined;
 }
 
 export async function saveCachedAnalysis(analysis: CachedAnalysis): Promise<void> {
@@ -93,7 +124,7 @@ export async function saveCachedAnalysis(analysis: CachedAnalysis): Promise<void
 export async function listRecentAnalyses(limit = 8): Promise<CachedAnalysis[]> {
   const db = await getDb();
   const all = await db.getAllFromIndex("analyses", "by-updated");
-  return all.reverse().slice(0, limit);
+  return all.reverse().slice(0, limit).map(sanitizeCachedAnalysis);
 }
 
 export async function deleteCachedAnalysis(cacheKey: string): Promise<void> {
@@ -159,7 +190,10 @@ export async function updateCachedLastTime(
 export async function getAllSavedVocab(): Promise<SavedVocabItem[]> {
   const db = await getDb();
   const all = await db.getAllFromIndex("savedVocab", "by-saved");
-  return all.reverse();
+  return all.reverse().map((item) => ({
+    ...sanitizeVocabEntry(item),
+    sourceSubtitleLine: stripHtmlTags(item.sourceSubtitleLine),
+  }));
 }
 
 export async function putSavedVocab(item: SavedVocabItem): Promise<void> {
