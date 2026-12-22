@@ -5,7 +5,8 @@ const DEFAULT_APP_URL = "http://localhost:3005";
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (msg?.type === "HANDOFF_TO_APP" && msg.payload) {
     const rawUrl = String(msg.appUrl || DEFAULT_APP_URL).trim().replace(/\/+$/, "");
-    const targetUrl = `${rawUrl}/?source=extension&v=${encodeURIComponent(msg.payload.videoId)}`;
+    const baseStudioUrl = rawUrl.endsWith("/studio") ? rawUrl : `${rawUrl}/studio`;
+    const targetUrl = `${baseStudioUrl}?source=extension&v=${encodeURIComponent(msg.payload.videoId)}`;
 
     chrome.storage.session
       .set({ pendingYouTubeImport: msg.payload })
