@@ -6,6 +6,8 @@ import {
   Bookmark,
   BookmarkCheck,
   Loader2,
+  Pin,
+  Radio,
   RefreshCw,
   Sparkles,
   Volume2,
@@ -20,6 +22,8 @@ interface WordDetailCardProps {
   activeCue: SubtitleCue | null;
   sourceLang: SourceLanguage;
   isSaved: boolean;
+  liveSync: boolean;
+  onToggleLiveSync: () => void;
   lookingUpWord: string | null;
   lookupError: string | null;
   onRetryLookup?: () => void;
@@ -34,6 +38,8 @@ export function WordDetailCard({
   activeCue,
   sourceLang,
   isSaved,
+  liveSync,
+  onToggleLiveSync,
   lookingUpWord,
   lookupError,
   onRetryLookup,
@@ -151,6 +157,79 @@ export function WordDetailCard({
 
   return (
     <div className="space-y-4">
+      {/* Sticky Live Sync Bar + Current Line Terms Strip (stays pinned while scrolling Details) */}
+      <div className="sticky -top-4 z-10 -mx-4 -mt-4 border-b border-[var(--border)] bg-[var(--card)]/95 px-4 py-2.5 backdrop-blur-md">
+        <div className="flex items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">
+            <span
+              className={`h-2 w-2 rounded-full ${
+                liveSync ? "bg-[#4ADE80]" : "bg-[var(--muted)]/60"
+              }`}
+            />
+            {activeCue && vocabInActiveCue.length > 0
+              ? `In Line #${activeCue.id}`
+              : liveSync
+                ? "Live Sync On"
+                : "Pinned"}
+          </span>
+
+          <button
+            type="button"
+            onClick={onToggleLiveSync}
+            title={
+              liveSync
+                ? "Auto-updates to new highlighted words while playing (click to pin current word)"
+                : "Current word is pinned (click to auto-follow new words while playing)"
+            }
+            className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-medium transition-colors cursor-pointer ${
+              liveSync
+                ? "border-[#4ADE80]/40 bg-[#4ADE80]/12 text-[#4ADE80]"
+                : "border-[var(--border)] bg-[var(--elevated)] text-[var(--muted)] hover:text-[var(--text)]"
+            }`}
+          >
+            {liveSync ? (
+              <>
+                <Radio className="h-3 w-3" />
+                <span>Auto-follow</span>
+              </>
+            ) : (
+              <>
+                <Pin className="h-3 w-3" />
+                <span>Pinned</span>
+              </>
+            )}
+          </button>
+        </div>
+
+        {activeCue && vocabInActiveCue.length > 0 && (
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {vocabInActiveCue.map((v) => {
+              const vIsIdiom = v.category === "idiom";
+              const isCurrent = v.id === selectedVocab.id;
+              return (
+                <button
+                  key={v.id}
+                  type="button"
+                  onClick={() => onPickVocab(v, activeCue)}
+                  className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-xs font-semibold transition-colors cursor-pointer ${
+                    isCurrent
+                      ? vIsIdiom
+                        ? "border-[#FB7185] bg-[#FB7185]/25 text-[#FFE4E6]"
+                        : "border-[#38BDF8] bg-[#38BDF8]/25 text-[#E0F2FE]"
+                      : vIsIdiom
+                        ? "border-[#FB7185]/35 bg-[#FB7185]/10 text-[#FB7185] hover:bg-[#FB7185]/20"
+                        : "border-[#38BDF8]/35 bg-[#38BDF8]/10 text-[#38BDF8] hover:bg-[#38BDF8]/20"
+                  }`}
+                >
+                  <span>{v.lemma}</span>
+                  <span className="text-[10px] opacity-75">{v.cefrLevel}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
       {/* Headword + Badges */}
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">

@@ -102,6 +102,8 @@ export function VideoWorkspace({
   const [activeTab, setActiveTab] = useState<"details" | "transcript" | "saved">("details");
   const [selectedVocab, setSelectedVocab] = useState<VocabEntry | null>(null);
   const [selectedCue, setSelectedCue] = useState<SubtitleCue | null>(null);
+  const [liveSyncDetails, setLiveSyncDetails] = useState(true);
+  const lastAutoCueIdRef = useRef<number | null>(null);
 
   const [lookingUpWord, setLookingUpWord] = useState<string | null>(null);
   const [lookupError, setLookupError] = useState<string | null>(null);
@@ -404,6 +406,7 @@ export function VideoWorkspace({
       if (settings.autoPauseOnClick) {
         pauseMedia();
       }
+      lastAutoCueIdRef.current = cue.id;
       setLookupError(null);
       setLookingUpWord(null);
       setSelectedVocab(vocab);
@@ -412,6 +415,18 @@ export function VideoWorkspace({
     },
     [pauseMedia, settings.autoPauseOnClick]
   );
+
+  // Auto-follow newly spoken highlighted words in Details while video is actively playing
+  useEffect(() => {
+    if (!liveSyncDetails || !isPlaying || lookingUpWord) return;
+    if (!activeCue || vocabForActiveCue.length === 0) return;
+    if (lastAutoCueIdRef.current === activeCue.id) return;
+
+    lastAutoCueIdRef.current = activeCue.id;
+    setLookupError(null);
+    setSelectedVocab(vocabForActiveCue[0]);
+    setSelectedCue(activeCue);
+  }, [activeCue, isPlaying, liveSyncDetails, lookingUpWord, vocabForActiveCue]);
 
   const handleLookupWord = useCallback(
     async (
@@ -782,6 +797,8 @@ export function VideoWorkspace({
                 activeCue={activeCue}
                 sourceLang={sourceLang}
                 isSaved={selectedVocab ? savedIds.has(selectedVocab.id) : false}
+                liveSync={liveSyncDetails}
+                onToggleLiveSync={() => setLiveSyncDetails((v) => !v)}
                 lookingUpWord={lookingUpWord}
                 lookupError={lookupError}
                 onRetryLookup={
@@ -830,6 +847,7 @@ export function VideoWorkspace({
                 onSelectSaved={(item) => {
                   setSelectedVocab(item);
                   const matchingCue = cues.find((c) => item.cueIds.includes(c.id)) ?? null;
+                  if (matchingCue) lastAutoCueIdRef.current = matchingCue.id;
                   setSelectedCue(matchingCue);
                   setActiveTab("details");
                   if (matchingCue) jumpToCue(matchingCue);
